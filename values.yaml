@@ -242,7 +242,7 @@ global:
       disablePublicApiCheck: true
       # Name of client in Single Account
       name: "control-auth-name-public"
-      key: "aogeungoh3mohM3valu6Zu1ohdiighie1EemoophaequohMoovuanoJ3OhguKeiG"
+      key: "YOUR_SA_AUTH_KEY"
       domain: "account.corezoid.local"
 
     # Sub-domain for Control
