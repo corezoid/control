@@ -214,11 +214,11 @@ global:
     widgetPort: 80
     apiVersion: '1.0'
     # Secret for submitting requests between Control applications.
-    apiSecret: "sRk5FM;T(]WbUuFeP8)[f2p[cH9:+)Qm"
-    browserExtensionsSecret: "IeV0j4i8ewSDT!FETZ@%69nDiiJ$BKmBCOVq!#%Q"
-    googleApiKey: "AIzaSyA36Bi3n5IiQjGiXEGL4pxW0piqGp4nvOs"
+    apiSecret: "YOUR_API_SECRET"
+    browserExtensionsSecret: "YOUR_BROWSER_EXTENSIONS_SECRET"
+    googleApiKey: "YOUR_GOOGLE_API_KEY"
     # Superadmin API key
-    superAdminApiKey: "P8NTWrKT2fkRjRKNyAm2QjYJa3nxnzhb9xqDxjVx"
+    superAdminApiKey: "YOUR_SUPERADMIN_API_KEY"
     # CSP setup (advanced)
     content_security_policy:
       urls:
@@ -242,7 +242,7 @@ global:
       disablePublicApiCheck: true
       # Name of client in Single Account
       name: "control-auth-name-public"
-      key: "aogeungoh3mohM3valu6Zu1ohdiighie1EemoophaequohMoovuanoJ3OhguKeiG"
+      key: "YOUR_SA_AUTH_KEY"
       domain: "account.corezoid.local"
 
     # Sub-domain for Control
@@ -257,13 +257,13 @@ global:
     #   # SyncApi API login
     #   apiLogin: 123456
     #   # SyncApi API secret
-    #   apiSecret: "lnNhDfAWxCp6N1m7yLtiMtnCqhgkfsWSDau15WXGFv7xoaPiir"
+    #   apiSecret: "YOUR_SYNCAPI_SECRET"
     #   convId: 54321
     #   syncApiUrl: "https://sync-api.corezoid.local"
     corezoidSyncApiUrl: "https://sync-api.corezoid.local"
     corezoid:
       companyId: "i123456789"
-      apiSecret: "12345"
+      apiSecret: "YOUR_COREZOID_API_SECRET"
       processes:
         sendEmail:
           directUrl: "https://corezoid.local/api/1/json/public/111/ve67clroyo9teicrapbvorrb1unqf2npmnjx4u2b"
@@ -301,8 +301,8 @@ global:
       #     - pb
     channels:
       gmail:
-        clientId: "290516331007-kdznbto71dls7fv2e43rovxpay6lmwp2.apps.googleusercontent.com"
-        clientSecret: "T19LiivOJ21QbxJvLHdFpMOx"
+        clientId: "YOUR_GMAIL_CLIENT_ID"
+        clientSecret: "YOUR_GMAIL_CLIENT_SECRET"
         ignoredDomains: []
     service:
       type: ClusterIP
@@ -1116,4 +1116,4 @@ global:
     subDomain: "account.corezoid.local"
     config:
       # Bearer token from single-account.conf file
-      admin_bearer_token_secret: "aogeungoh3mohM3valu6Zu1ohdiighie1EemoophaequohMoovuanoJ3OhguKeiG"
+      admin_bearer_token_secret: "YOUR_SA_ADMIN_BEARER_TOKEN"
