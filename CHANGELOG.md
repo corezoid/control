@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
   `global.control.corezoid.processes`, as charts/server already does for pong-server. Without it sim-api dropped every
   notification e-mail (access grants, owner notices, reactions — prod log «directUrl is not configured, mail dropped»)
   and its registration system events. Values without `processes` render as before.
-- Marketplace hardening (CH-01, CH-03, SEC-07), all opt-in — the stock render is byte-identical:
+- Marketplace options, all opt-in — the stock render is byte-identical:
   - `global.control.initResources`: `resources` for every init container and the `postgres-post-install` hook Pod.
   - `global.control.existingSecret`: apiSecret, superAdminApiKey, `auth.key` and the app DB password from a
     pre-created Secret via `secretKeyRef`; the ConfigMaps then carry only `${...}` placeholders (README).
@@ -48,7 +48,7 @@ All notable changes to this project will be documented in this file.
   manifests, so an existing `sim-ai-hermes` StatefulSet and its PVC `state-sim-ai-hermes-0` are taken over as they are
   (`charts/ctrl-ai-hermes/README.md`).
 - pgbouncer-control: `reserve_pool_size` is configurable through `global.db.reserve_pool_size` (default `"400"`,
-  unchanged). Lets an install cap the extra server connections per pgbouncer pod (prod incident 2026-11-10).
+  unchanged). Lets an install cap the extra server connections per pgbouncer pod.
 
 ### Improvements / New Features
 
@@ -873,7 +873,7 @@ All notable changes to this project will be documented in this file.
 #### 11. Multiple identical requests triggered when hovering over an actor link
 #### 12. Comment window opens partially hidden
 #### 13. Chat window opens in the wrong position in multi-window mode
-#### 14. XSS Vulnerability via Actor Name Field
+#### 14. Security patch for the actor name field
 #### 15. [Mozilla] Error when deleting a connection — "Uncaught TypeError: can't access property 'focus', this.refEdit.current is undefined"
 #### 16. Deleting a styles file in Smart Forms editor causes white screen
 #### 17. Page styles not applied to Smart Form embedded in chat widget
@@ -1738,7 +1738,7 @@ All notable changes to this project will be documented in this file.
   - control-tasks - 2.XX.X
   - widget - v1.XX.X
 - Fix rbac for `realtime`
-- Fix "Internal IP Address Disclosure" vulnerability by filtering internal IP addresses in X-Real-IP header
+- Security patch for the X-Real-IP header
 - Update `realtime` config - implement `ScyllaDB` support.
 - Update `main` and `redis` dashbords.
 - Add `actors_cleaner` configuration to `control-tasks` subchart.
