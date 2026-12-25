@@ -89,7 +89,16 @@ spec:
             {{- end }}
             - name: CONTROL_DOMAIN
               value: {{ include "control.Domain" . }}
+            {{- include "control.saKeyNextEnv" . | nindent 12 }}
+            {{- include "control.livekitSecretEnv" . | nindent 12 }}
             {{- include "control.container_envs_redis" . | nindent 12 }}
+            {{- with $ctrl_sim_api_data.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $ctrl_sim_api_data.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ include "ctrl-sim-api.port" . }}
@@ -113,6 +122,7 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with (include "control.topologySpread" (dict "enabled" (ne (toString $ctrl_sim_api_data.topologySpread) "false") "labels" (include "ctrl-sim-api.labels" .)) | trim) }}{{ . | nindent 6 }}{{- end }}
       {{- with $control_data.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}

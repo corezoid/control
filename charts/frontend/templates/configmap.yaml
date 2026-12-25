@@ -65,10 +65,16 @@ data:
     }
   control_{{ .Values.appName }}.conf: |
     {{- if and .Values.global.control.filesStorage.type (eq .Values.global.control.filesStorage.type "ufs") }}
-    # CE-15636: never inline actively-executable content served from UFS downloads
-    map $upstream_http_content_type $ufs_download_content_disposition {
+    # Keep the MIME fallback for older UFS deployments and forward one disposition.
+    map $upstream_http_content_type $ufs_download_mime_disposition {
         default "inline";
         "~*^(text/html|application/xhtml\+xml|application/xml|text/xml|application/javascript|image/svg\+xml)" "attachment";
+    }
+    map "$ufs_download_mime_disposition:$upstream_http_content_disposition" $ufs_download_content_disposition {
+        default $upstream_http_content_disposition;
+        "inline:" "inline";
+        "~*^attachment:attachment(?:[[:space:]]*;|[[:space:]]*$)" $upstream_http_content_disposition;
+        "~^attachment:" "attachment";
     }
     {{- end }}
     {{ if .Values.global.control.apiOld -}}
@@ -79,6 +85,14 @@ data:
       client_max_body_size {{ include "control.frontend.nginx.client_max_body_size" . }};
 
       location / {
+        # Loop guard: ingress-nginx has use-forwarded-headers=true, so the client's
+        # X-Forwarded-Host (this old host) survives the hop and ingress sends the
+        # proxied request back here. A request that already passed this proxy once
+        # is refused instead of being proxied again (04.12.2026: 1 POST -> ~5000).
+        proxy_set_header X-Control-Old-Domain-Hop "1";
+        if ($http_x_control_old_domain_hop) {
+          return 508;
+        }
         if ($request_method = POST) {
           proxy_pass https://{{ include "control.Domain" . }};
         }
@@ -94,6 +108,14 @@ data:
       client_max_body_size {{ include "control.frontend.nginx.client_max_body_size" . }};
 
       location / {
+        # Loop guard: ingress-nginx has use-forwarded-headers=true, so the client's
+        # X-Forwarded-Host (this old host) survives the hop and ingress sends the
+        # proxied request back here. A request that already passed this proxy once
+        # is refused instead of being proxied again (04.12.2026: 1 POST -> ~5000).
+        proxy_set_header X-Control-Old-Domain-Hop "1";
+        if ($http_x_control_old_domain_hop) {
+          return 508;
+        }
         if ($request_method = POST) {
           proxy_pass https://{{ include "control.Domain" . }};
         }
@@ -143,7 +165,7 @@ data:
 
       {{- if and (hasKey .Values.global.control.frontend "well_known") (hasKey .Values.global.control.frontend.well_known "apple_app_site_association") }}
       location = /.well-known/apple-app-site-association {
-        add_header Content-Type application/json;
+        default_type application/json;
         alias /etc/nginx/well_known/apple_app_site_association;
       }
       {{- end }}
@@ -213,68 +235,99 @@ data:
 
       {{- if hasKey .Values.global.control "livekit" }}
       set $meetBucket "{{ .Values.global.control.livekit.storage.bucket }}.s3-{{ .Values.global.control.livekit.storage.region }}.amazonaws.com";
-      location ~ ^/(api|papi)/1.0/sip/download/(.*)$ {
-        resolver 8.8.8.8;
+      # Recording link. A backend decides (registered recording, current name, inline or attachment)
+      # and answers with X-Accel-Redirect; nginx streams the bytes from the recordings bucket.
+      location ~ ^/(api|papi)/1.0/sip/download/ {
+        # A fixed backend address without a URI part: resolved once at start, the request path
+        # is passed on with its query string.
+        {{- if and (hasKey .Values.global.control "ctrl_sim_api") (hasKey .Values.global.control.ctrl_sim_api "enabled") .Values.global.control.ctrl_sim_api.enabled }}
+        # sim-api is asked on the link address itself: an older sim-api answers it with a 302
+        # to a signed URL and never reads the file.
+        rewrite                  ^/papi/(.*)$ /api/$1 break;
+        proxy_pass               http://ctrl-sim-api-service:{{ .Values.global.control.ctrlSimApiPort }};
+        # Tells sim-api that this proxy understands X-Accel-Redirect; a client-sent value is replaced.
+        proxy_set_header         X-Recording-Accel 1;
+        {{- else }}
+        # No sim-api in this install: pong-server is asked on a service route, not on the link
+        # address. An older pong-server loads the whole recording into memory on the link
+        # address, while a route it does not know answers 404; a newer one answers the service
+        # route with headers only.
+        rewrite                  ^/(api|papi)/1.0/sip/download/(.*)$ /api/1.0/sip/recording_accel/$2 break;
+        proxy_pass               http://server-service:{{ .Values.global.control.serverPort }};
+        {{- end }}
+        proxy_pass_request_body  off;
+        proxy_set_header         Content-Length "";
+        proxy_set_header         X-Forwarded-For $proxy_add_x_forwarded_for;
+      }
+
+      # Reached only through X-Accel-Redirect from the backend.
+      location ^~ /_recordings/ {
+        internal;
+        # only a full file name is accepted
+        if ($uri ~ "^/_recordings/(.*/)?$") {
+          return 404;
+        }
+        resolver               8.8.8.8;
+        rewrite                ^/_recordings/(.*)$ /$1 break;
         proxy_http_version     1.1;
-        proxy_redirect off;
+        proxy_redirect         off;
         proxy_set_header       Authorization '';
         proxy_set_header       Host $meetBucket;
-        proxy_set_header       X-Real-IP $safe_real_ip;
-        proxy_set_header       X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Hidden: X-Accel-Redirect keeps the Content-Disposition, Cache-Control and Expires of the
+        # backend answer, and every recording object stores its own "Content-Disposition: inline".
+        # Two Content-Disposition headers make browsers reject the whole response.
+        proxy_hide_header      Content-Disposition;
+        proxy_hide_header      Cache-Control;
+        proxy_hide_header      Expires;
+        proxy_hide_header      x-amz-meta-originalname;
         proxy_hide_header      x-amz-id-2;
         proxy_hide_header      x-amz-request-id;
         proxy_hide_header      x-amz-meta-server-side-encryption;
         proxy_hide_header      x-amz-server-side-encryption;
         proxy_hide_header      Set-Cookie;
         proxy_ignore_headers   Set-Cookie;
+        # No raw storage answer reaches the client: a missing object is 404, 412 and 416 keep
+        # their codes for players, any other storage error is 502. A code is intercepted only
+        # when it has an error_page entry.
         proxy_intercept_errors on;
-        add_header             Cache-Control max-age=31536000;
-        proxy_pass             https://$meetBucket/$2;
+        error_page             404 = @recording_missing;
+        error_page             412 = @recording_precondition;
+        error_page             416 = @recording_range;
+        error_page             400 401 403 405 409 411 413 500 501 502 503 504 = @recording_storage_failed;
+        proxy_pass             https://$meetBucket;
       }
+      location @recording_missing { return 404; }
+      location @recording_precondition { return 412; }
+      location @recording_range { return 416; }
+      location @recording_storage_failed { return 502; }
       {{- end }}
 
-      location ~ ^/(api|papi)/1.0/download/(.*)?$request_uri$ {
-        client_max_body_size {{ include "control.frontend.nginx.client_max_body_size" . }};
-        {{- if .Values.global.control.filesStorage.type }}
-        {{- if eq .Values.global.control.filesStorage.type "s3" }}
-        resolver 8.8.8.8;
-        proxy_http_version     1.1;
-        proxy_redirect off;
-        proxy_set_header       Authorization '';
-        proxy_set_header       Host $bucket;
-        proxy_set_header       X-Real-IP $safe_real_ip;
-        proxy_set_header       X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_hide_header      x-amz-id-2;
-        proxy_hide_header      x-amz-request-id;
-        proxy_hide_header      x-amz-meta-server-side-encryption;
-        proxy_hide_header      x-amz-server-side-encryption;
-        proxy_hide_header      Set-Cookie;
-        proxy_ignore_headers   Set-Cookie;
-        proxy_intercept_errors on;
-        add_header             Cache-Control max-age=31536000;
-        proxy_pass             https://$bucket/$2;
-        {{- end }}
-        {{- else }}
-        proxy_set_header Connection "keep-alive";
-        proxy_pass http://server-service:{{ .Values.global.control.serverPort }};
-        {{- end }}
-        {{- if and (eq .Values.global.efs.enabled true) (eq .Values.global.storage "manual") }}
-        proxy_set_header Connection "keep-alive";
-        proxy_pass http://server-service:{{ .Values.global.control.serverPort }};
-        {{- end }}
-      }
-
-      location ~ ^/(api|papi)/1.0/download/(.*)$ {
+      # The key is a named capture: a later "if" with a regex resets $1/$2, and "if" cannot read $2.
+      location ~ ^/(api|papi)/1.0/download/(?<download_key>.*)$ {
         if ($arg_origin = true) {
+          {{- if eq (.Values.global.control.filesStorage.type | default "") "ufs" }}
+          # The wrapped server-service response supplies its own download policy.
+          add_header Content-Disposition $upstream_http_content_disposition always;
+          add_header X-Content-Type-Options "nosniff" always;
+          {{- end }}
           proxy_pass http://server-service:{{ .Values.global.control.serverPort }}$request_uri;
           break;
         }
         if ($arg_preview = true) {
+          {{- if eq (.Values.global.control.filesStorage.type | default "") "ufs" }}
+          # The wrapped server-service response supplies its own download policy.
+          add_header Content-Disposition $upstream_http_content_disposition always;
+          add_header X-Content-Type-Options "nosniff" always;
+          {{- end }}
           proxy_pass http://server-service:{{ .Values.global.control.serverPort }}$request_uri;
           break;
         }
         {{- if .Values.global.control.filesStorage.type }}
         {{- if eq .Values.global.control.filesStorage.type "s3" }}
+        # only a full file name is accepted
+        if ($download_key ~ "(^$|/$|[?])") {
+          return 404;
+        }
         resolver 8.8.8.8;
         proxy_http_version     1.1;
         proxy_redirect off;
@@ -290,8 +343,10 @@ data:
         proxy_ignore_headers   Set-Cookie;
         proxy_intercept_errors on;
         add_header             Cache-Control max-age=31536000;
-        proxy_pass             https://$bucket/$2;
+        proxy_pass             https://$bucket/$download_key;
         {{- else if eq .Values.global.control.filesStorage.type "ufs" }}
+        proxy_hide_header      Content-Disposition;
+        proxy_hide_header      X-Content-Type-Options;
         add_header             X-Content-Type-Options "nosniff" always;
         add_header             Content-Disposition $ufs_download_content_disposition always;
         client_max_body_size   {{ include "control.frontend.nginx.client_max_body_size" . }};
@@ -452,7 +507,7 @@ metadata:
     {{- include "control.frontend.labels" . | nindent 4 }}
 data:
   apple_app_site_association: |
-{{ .Values.global.control.frontend.well_known.apple_app_site_association | indent 4 }}
+{{ include "control.frontend.appleAssociation" . | indent 4 }}
 {{- end }}
 
 {{- if and (hasKey .Values.global.control.frontend "well_known") (hasKey .Values.global.control.frontend.well_known "assetlinks_json") }}

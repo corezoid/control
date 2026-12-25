@@ -127,3 +127,45 @@ pool:
   idle: 30000
 {{- end -}}
 {{- end -}}
+
+{{/*
+CE-16543: pong reads the large cache keys (actor_, form_, accessRulesAll_, accountLinkedActors_,
+actorAttachments_) from a Redis replica. The address is the switch:
+global.control.server.config.redisReplica.host (standalone redis: the replica or the ElastiCache
+reader endpoint) or .nodes (global.redis.cluster: seed nodes of a client that reads from each
+slot's replica). Without one nothing is rendered and pong reads the primary, as before.
+*/}}
+{{- define "control.server.redisReplica.on" -}}
+{{- with ((.Values.global.control.server).config).redisReplica -}}
+{{- if or .host .nodes -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+CE-16543: canaryReplicas > 0 keeps the main server Deployment on the primary and renders a second
+Deployment of that many pods (same labels plus track: redis-replica-canary, so the Service sends it
+its share of requests) whose config reads from the replica. Prints the number, or nothing.
+*/}}
+{{- define "control.server.redisReplica.canary" -}}
+{{- if include "control.server.redisReplica.on" . -}}
+{{- $n := int (.Values.global.control.server.config.redisReplica.canaryReplicas | default 0) -}}
+{{- if gt $n 0 -}}{{ $n }}{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* CE-16543: the redisReplica section of control.yml, unindented. */}}
+{{- define "control.server.redisReplica.block" -}}
+{{- $r := .Values.global.control.server.config.redisReplica -}}
+redisReplica: # CE-16543: large cache keys are read from the replica; password and db are those of redis
+{{- if $r.host }}
+  host: {{ $r.host | quote }}
+  port: {{ $r.port | default 6379 }}
+{{- end }}
+{{- with $r.nodes }}
+  nodes:
+  {{- range . }}
+    - host: {{ .host | quote }}
+      port: {{ .port | default 6379 }}
+  {{- end }}
+{{- end }}
+{{- end -}}

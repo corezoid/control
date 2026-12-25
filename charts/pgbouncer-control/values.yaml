@@ -1,6 +1,6 @@
 appName: pgbouncer-control
 image:
-  registry: docker-hub.middleware.biz
-  repository: /pgbouncer
+  registry: hub.corezoid.com
+  repository: /public/pgbouncer
   repotype: public
-  tag: 1.22.1-alpine3.19-1
+  tag: 1.26.2-alpine3.25-1

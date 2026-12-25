@@ -28,6 +28,9 @@ data:
       idle_timeout: {{ $ufs_data.server.idle_timeout | default "60s" }}
       shutdown_timeout: {{ $ufs_data.server.shutdown_timeout | default "10s" }}
       api_secret: "${UFS_API_SECRET}"
+      {{- if include "control.saKeyNextName" . }}
+      api_secret_next: "${CONTROL_SA_SECRET_KEY_NEXT}"
+      {{- end }}
 
     database:
       host: "${UFS_DB_HOST}"

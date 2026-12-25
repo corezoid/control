@@ -2,6 +2,442 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.84] - 2026-12-23
+### Helm changes
+
+- Applications versions:
+  - server - 5.195.4
+  - frontend - 5.195.0
+  - realtime - 3.23.0
+  - control-tasks - 2.98.0
+  - widget - v1.112.0
+  - claude-code-api - 1.20.0
+  - ctrl-sim-api - 0.21.0
+  - ctrl-ai-hermes - 0.21.0
+  - ufs - 1.6.0
+  - sim-vector - 1.6.0
+  - mf-api - 1.0.8
+- CE-16618: `global.control.transactionsTextSearch.enabled` (default `true`), next to `systemAccounts` and rendered into
+  the configs of the server and sim-api. `false` switches off the search of transactions and transfers by the text of a
+  comment: the UI hides it, the API answers 400 to a text and new rows store no `title_search`, so that its GIN indexes
+  can be dropped on hosts where they slow the INSERTs down. Needs server 5.196+. Order: set `false` → restart → drop the
+  indexes by the runbook (pong-server `docs/runbooks/transactions-text-search.md`). sim-api does not support the switch
+  yet and still searches by the text: do not drop the indexes on a host where sim-api runs.
+- pgbouncer: startup probe with a real query (`select 1` through pgbouncer). A rolling update keeps the previous pods until the
+  new one can log in to the database.
+- CE-16167: `global.control.server.config.speech` (`url`, `model`, `voice`, `secret`): speech through LiteLLM for the
+  narrator of the graph (`POST /api/1.0/speech` of the server). The virtual key comes from the Secret `speech.secret.name`,
+  optionally rendered from the secret store (`speech.secret.externalSecret.remoteKey`), as `SPEECH_API_KEY`; it is not in
+  the ConfigMap. Use the in-cluster `http://` address of LiteLLM: the server refuses private addresses over https.
+  Nothing is rendered without the key.
+- ingress: `global.control.ingress.apiPathType` sets the pathType of `/api/2.0` and the download paths. The default depends
+  on the controller: `Prefix` on an AWS ALB (`className` or, without a class, the `alb.ingress.kubernetes.io/*`
+  annotations), where `ImplementationSpecific` is an exact match; `ImplementationSpecific` elsewhere, as before:
+  ingress-nginx 1.12+ refuses `/api/2.0` under `Prefix`.
+- sim-tei: `global.control.simTei.allowSourceRange` (comma-separated CIDRs) moves `teiDomain` to an Ingress of its own,
+  open only to that list; `global.control.simTei.internal: true` makes sim-vector call TEI inside the cluster even when
+  `teiDomain` is set. Without the keys the render does not change.
+- `values.yaml`: placeholders (`YOUR_*`) instead of the default `apiSecret`, `googleApiKey`, `superAdminApiKey`, `auth.key`,
+  Gmail client and `admin_bearer_token_secret`. Set your own values: an install that relied on the defaults gets the placeholders.
+- CE-16631: preparation for images newer than 0.21.0, where only LiteLLM keeps the AI Console's cost and limits.
+  - **Added** `HERMES_MODEL_PUBLIC_URL` (empty by default) to `global.control.ctrl_ai_hermes.env` and `.long.env`: the public
+    address of the LiteLLM as Single Account names it. With those images set it wherever `HERMES_MODEL_UPSTREAM_URL` is an
+    in-cluster address: without it the gateway refuses people's keys.
+  - `HERMES_MODEL_BUDGET_USD` / `HERMES_MODEL_BUDGET_WINDOW_HOURS` keep their defaults: the image of this release (0.21.0)
+    has its own spend fuse. Newer images ignore them.
+  - Those images require `HERMES_CREDENTIAL_KEY` in the Secret and `ai.hermes.runCredentialUrl`/`runCredentialToken` in
+    sim-api; in `ctrl_sim_api.config.ai` they read only `maxRunsPerHour` of `budget` and ignore `long.kindDefaults.usdPerHour`.
+  - Dashboard `ai-console.json`: panels of the stand budget and of the estimate are gone; settlement and owner-key panels added.
+- CE-16500: `global.control.ctrl_sim_api.config.market` is passed to sim-api's config as is — the graph templates
+  Market (`workspaceId`, `graphRef`, `remotes`, `serveTo`, `graphInstallerGroups`; sim-api docs/api/market.md).
+  `remotes` and `serveTo` name `peers.trusted` entries, so the pair secret stays where `peers` keeps it. Nothing is
+  rendered without the key.
+- CE-16560 restores iOS Universal Links for mw.simulator.company and sim.simulator.company
+  when the legacy AASA excludes missing session parameters. The frontend serves the
+  extensionless association file as JSON. Set both `tmpsid` and `jwt` exclusions to `?*`
+  in environment values so the compatibility rule becomes a no-op.
+- `global.control.auth.keyNextSecret` (`name`, `key`): a second shared key from a pre-created Secret, accepted by server, sim-api, control-tasks, ufs, mf-api and sim-vector while the key is being replaced. Nothing is rendered while the name is empty (default). Roll out images that know the field first.
+- pgbouncer-control now uses `hub.corezoid.com/public/pgbouncer:1.26.2-alpine3.25-1` (company image, pgbouncer 1.26.2, `USERLIST_PLAIN=true` so server auth works with md5 and SCRAM role passwords) instead of frozen `utils/bitnami/pgbouncer:latest`; env switched to the new image contract (`DB_*`, `POOL_MODE`, `AUTH_TYPE`, ...).
+- CE-16543 (server, Redis egress): pong can read the large cache keys (`actor_`, `form_`, `accessRulesAll_`,
+  `accountLinkedActors_`, `actorAttachments_`) from a Redis replica. Set
+  `global.control.server.config.redisReplica.host` (standalone redis: the replica or the ElastiCache **reader
+  endpoint**; port defaults to 6379) or `.nodes` (with `global.redis.cluster`: seed nodes of a second cluster
+  client that reads each slot's replica). The address is the switch: without it nothing is rendered and pong reads
+  the primary. Password and db are those of `redis`.
+- Rollout per pod: `redisReplica.canaryReplicas: N` keeps the main server Deployment on the primary and renders
+  `server-redis-replica-canary-deployment` (N pods, server labels plus `track: redis-replica-canary`, so the Service
+  sends them their share) with its own `server-redis-replica-canary-configmap`. Both are built from the main
+  `configmap.yaml` / `deployment.yaml`. Dev → `canaryReplicas: 1` on prod → drop `canaryReplicas` (all pods);
+  rollback = drop `redisReplica`.
+- Needs pong-server develop with CE-16543 (older images ignore `redisReplica`). Charts without `redisReplica` render
+  as before.
+- CE-16542 (control-tasks): control-tasks calls control's papi inside the cluster —
+  `CONTROL_HOST=server-service:<global.control.serverPort>`, `CONTROL_PROTOCOL=http` — instead of the public
+  domain (out through NAT, back through the ALB/WAF and the ingress). The frontend nginx sends `/papi` to
+  `server-service` unchanged, downloads included (`server` serves `/papi/1.0/download` and `/sip/download`
+  itself), so the paths stay the same.
+- To keep the old address (or point elsewhere): `global.control.control_tasks.controlHost: <host[:port]>`,
+  `controlProtocol` defaults to `global.control.protocol` (https) then.
+- CE-16514 (AI functions, kind discovery): a long instance of `ctrl-ai-hermes` can serve **every** profile of the
+  profiles image instead of one. Set `long.instances.<name>.profiles: kinds | estimates | all` (and `profile: ""`
+  to drop the chart's default). Then:
+  - the init container copies the whole `/profiles/` into `/opt/long-profiles`, not one profile into `/opt/long-profile`;
+  - the gateway gets `HERMES_PROFILES_DIR=/opt/long-profiles` and `HERMES_PROFILES_SELECT=<profiles>` instead of
+    `HERMES_PROFILE` / `HERMES_PROFILE_DIR`. It serves each profile at `/p/<profile>` and lists them at
+    `:8643/v1/profiles`. sim-api discovers the kinds there (`ai.long.kindDefaults`, shards without `profile`).
+  - `kinds` serves every profile except `<kind>-estimation` (the iterations pod), `estimates` serves only those
+    (the estimates pod), `all` serves both.
+- `profile` and `profiles` exclude each other: setting both, neither, or a `profiles` value other than these three
+  fails the render. Write `profile: ""`, not `null`: a null under `global` does not remove the chart's default.
+- Needs the `ctrl-ai-hermes` image from sim-api `develop` e66a7f58 or later, which reads `HERMES_PROFILES_DIR`.
+- Stands that keep `profile` (the default: `extraction` / `extraction-estimation`) render as before.
+- Security patch for the frontend.
+- pgbouncer and ctrl-sim-api: PodDisruptionBudget and node spread, both on by default, so that one
+  node event does not restart both pgbouncer pods at once.
+  - pgbouncer: `global.db.bouncer_pdb` (`enabled: true`) and `global.db.bouncer_topologySpread: true`.
+  - ctrl-sim-api: `ctrl_sim_api.pdb.enabled` is now `true`; `ctrl_sim_api.topologySpread: true`.
+  - A PDB with neither `minAvailable` nor `maxUnavailable` is now `maxUnavailable: 1` (was `minAvailable: 1`),
+    so a one-replica install can still drain its node. A `minAvailable` you set is kept. On k8s 1.27+ the PDB
+    has `unhealthyPodEvictionPolicy: AlwaysAllow`, so crash-looping replicas do not hang a drain.
+  - The spread is soft (`ScheduleAnyway`, `kubernetes.io/hostname`) and acts at scheduling time: pods that
+    already share a node move on the next rollout. The PDB covers voluntary evictions (drains, autoscaler),
+    not node failures.
+  - Needs k8s 1.21+ (`policy/v1`). To turn off: `pdb.enabled: false` / `bouncer_pdb.enabled: false`,
+    `topologySpread: false` / `bouncer_topologySpread: false`.
+- CE-16456 (search): ctrl-sim-api accepts the optional key `ctrl_sim_api.config.search` (`queryLog.enabled`,
+  `queryLog.sampleRate`, `feedback.enabled`). The chart passes it to the config as is. Without the key the
+  rendered config does not change and both options stay off.
+- CE-16456 (search): control-tasks accepts the optional key `control_tasks.config.crons.search_indexer`
+  (`batch_size`, `backfill`). The chart passes it to the config as is. Without the key the rendered config
+  does not change and the `searchIndexer` cron does not run.
+- CE-16413 (Redis load): a Redis of its own for the bus (API, REALTIME, ASYNC_TASKS, ASYNC_TASKS_CANCEL).
+  - realtime takes `redisPubSub` from `host_PubSub` / `port_PubSub` (it used `host` / `port`, unlike server);
+    control-tasks and ctrl-sim-api get a `redisPubSub` section from the same keys. They share one connection
+    when it is the same host:port as `redis`, so the defaults (`host_PubSub` = `host`) change nothing.
+  - Order: first roll out the images that read `redisPubSub` (control-realtime — before them it listened on
+    `redis` only —, control-tasks, sim-api), then point `host_PubSub` at another Redis. A separate bus Redis
+    is reported by control-tasks `/ready` and sim-api readiness, not required.
+  - The bus password is `password_PubSub` when that is set, or with an existing secret and
+    `global.redis.secret.usePasswordPubSub: true`; otherwise `password`, as before.
+  - `global.redis.cluster.pubsub: false` moves the bus off the Redis Cluster to the standalone `host_PubSub`
+    (default `true`: on the cluster, as before).
+  - Older images ignore the key and keep the bus on `redis`, which is only right while `host_PubSub` = `host`.
+  - control-tasks: images with `/live` may set `appLivenessHttpPath: "/live"` so a Redis restart does not restart
+    the pods; the default stays `/ready` for older images.
+- ctrl-sim-api: `graphInstallerUrl` in sim-api's config — `config.graphInstallerUrl`, else `https://<global.control.graphInstallerDomain>`
+  (pong-server's). sim-api reads the AI long tasks' templates from it; without it a kind with templates turned the
+  long tasks off ("templates need graphInstallerUrl").
+
+### New Features
+
+#### 1. Graphs & Actors in new Simulator UI 2.0
+- Added **Mind Map** with actor-based topics, nested branches, automatic layout, and inherited branch colors.
+- Added **Gantt View** to plan graph actors on a timeline with dependencies, progress and overdue indicators.
+- Added **Calendar View** with month, week and day layouts, drag-and-drop scheduling, and event duration adjustments.
+- Added **Table View** with actor details, balances, sorting, filtering and CSV/XLSX export.
+- Added **Layers 3D** to explore graph layers, shared actors and cross-layer connections in one scene.
+- Added **Transaction Heatmap** and layer transaction browsing, with activity measures, account filters and a selected time period.
+- Added **Layer Filters and Timeline** with attribute histograms, date ranges, and 2D playback of actor and link presence.
+- Added **Arrange by Groups** to organize actors by template, status or field, with previews and undo.
+- Added **Branch collapsing** with manual controls, template, field, and balance conditions, configurable child limits, and expandable groups of hidden actors.
+- Added **Graph Hole Deadlines** with start and end dates, deadline indicators and overdue highlighting.
+- Added **Graph Hole panels** for actor and link holes, with conditions, progress, deadlines, closure status, and close/reopen actions.
+- Added **Layer Statistics** showing actors, links, open holes and completion percentages, with live updates and responsive display.
+- Added **PNG export** for saving an entire graph layer as an image.
+- Added **graph archive export** with a contents preview and control over including actors linked outside the graph.
+- Added **actor PDF export** with form data, descriptions and comment history.
+
+#### 2. AI & Automation
+- Added a **Simulator MCP Server** for authorized AI-agent access to Simulator tools.
+- Added **AI Assistant access from the main menu**, available across application sections.
+- Added a **custom Skills picker** for AI prompts in reactions and the AI Console.
+- Added **AI Console API** to open the console on a specific page and retrieve its conversation event ID.
+- Added **AI Jobs** for background tasks with plans, progress tracking, budget limits and cancellation.
+- Added **custom AI buttons** to launch reusable instructions with the current graph, layer, and selected actors as context.
+- Added **AI trigger management** for accounts and fields, including configuration, bindings, execution history, retries, and completion.
+
+#### 3. Accounts & Transactions in new Simulator UI 2.0
+- Added **Form Field Accounts** to display actor fields and their current values in the Accounts tab.
+- Added **Form Field Transactions** to change field values with comments and a dedicated transaction view.
+- Added **Form Field Transfers** to move values between actor fields in a single operation.
+- Added **Form Field History** with template and field filters for transactions and transfers.
+- Added **Actor Ownership Transfer** from actor details or the transfer dialog, with a recorded ownership change.
+- Added **System → Coordinates** to view an actor’s graph placements, cell coordinates and dates.
+- Added **System → Valency** to browse parent and child actors by form and manage their hierarchical connections.
+- Added **Transfer details on graph links** to review all transfers between the connected actors.
+- Added **Actor Role Accounts** to track viewers, signers and executors, pending participants and related transactions.
+
+#### 4. Smart Forms & Widgets
+- Added **Separate display names** for full operator names in the workspace and shortened names in the customer Widget.
+- Added a **Widget setting to hide the chat close button** for individual workspaces or Widgets.
+- Added **PostHog integration** for Smart Forms, with analytics events, page tracking and configurable privacy settings.
+- Added **Onfido integration** for identity verification in Smart Forms.
+- Added **Amazon Connect integration** with an embedded Contact Control Panel in Smart Forms.
+- Added **Google Analytics 4 integration** for Smart Form analytics.
+- Added **Smart Form Resources** to manage required Account Templates, actors, graphs, nested Smart Forms, and Corezoid projects.
+- Added **Smart Form release archives** to install or update forms across workspaces and recreate missing resources.
+
+#### 5. Events & Planning
+- Added **access requests from shared links** for actors, events, and meetings, with automatic navigation after approval.
+
+#### 6. Meetings & Collaboration in new Simulator UI 2.0
+- Added **Hidden messages in the new interface** for internal notes, with restricted visibility and automatically hidden replies.
+- Added **Push-to-talk** by holding Space during meetings and muting again when the key is released.
+- Added **Simultaneous screen sharing**, displaying multiple presentations together with individual pinning and preserved zoom.
+- Added **Muted microphone warnings** with a one-click Unmute action when speech is detected during a meeting.
+- Added **Group chat creation**, group renaming and the ability to add chats to Streams.
+- Added **Focused meeting cards on graphs** to display individual participants without interrupting an existing call.
+- Added an **Agenda tab** with Invite, Ring, and Start controls, plus one-step access granting and speaker assignment.
+
+#### 7. API & Integrations
+- Added a **Dashboard API** to retrieve calculated metrics by dashboard actor and reporting period.
+- Added **Pinned message API methods** to list, pin, and unpin chat messages through JSON-RPC.
+
+#### 8. Mobile App
+- Added **Mobile deep links across both interfaces** for events, chats, meetings, Smart Forms, and public links, with post-login navigation and browser fallback. Requires the updated mobile app.
+
+### Improvements
+
+#### 1. Performance & Reliability
+- Improved **counter storage efficiency** with controlled cleanup of obsolete zero-value records.
+- Improved **deployment reliability** with managed PostgreSQL and ScyllaDB migrations for sim-api.
+- Improved **actor deletion performance**, reducing database work when cleaning up actors and their related records.
+- Improved **graph loading performance** by reducing actor data transfers and loading graph elements in parallel.
+- Improved **stream counters, search, calendars and grouped dashboards** with reduced database load and more efficient request handling.
+- Improved **service health monitoring** with background dependency checks that reduce repeated database and cache requests.
+- Improved **transaction lookup by reference** by reducing unnecessary database searches.
+- Improved **actor creation and retrieval performance** by reducing repeated cache requests and separating real-time message handling.
+- Improved **cache efficiency** by reducing traffic and unnecessary background processing under heavy load.
+- Improved **GitLab graph backups** by committing changed files only and batching access checks.
+- Added optional **cache reads from replicas**, with fallback to the primary server when required.
+- Improved **bulk permission updates** by batching background statistics and preventing slow statistics requests from blocking access changes.
+- Improved **session processing** by reading only the workspace data required for each request.
+- Improved **API monitoring** for Smart Forms, Corezoid calls, balance-sorted reads, and stream counters.
+
+#### 2. Graphs & Actors
+- Improved **graph settings** with separate layer settings and personal preferences, inline controls and reset options.
+- Improved **graph labels** when zooming out and proportional scaling of actor names, balances, hole indicators, and link labels when zooming in.
+- Improved **actor images** by using the Account Template image when an actor has no image of its own.
+- Improved **actor details** with distinct nested-actor cards, collapsible form sections, compact field labels, and description tooltips.
+- Improved **nested layer layout**, automatically expanding parent frames to accommodate deeper layers without clipping their contents.
+- Improved **graph view switching** by placing Graph 3D alongside other views and preserving the selected view in the URL.
+- Improved **actor previews** on hover to include form data in descriptions, comments and form labels.
+- Improved **actor renaming** with direct title editing in both 2D and 3D graph views in new Simulator UI 2.0.
+- Improved **actor page layout** with a collapsible context panel and a keyboard shortcut to show or hide it.
+- Improved **actor field readability** with formatted JSON blocks, full-value copying and expandable long text.
+- Added **rotation controls for images and text notes**, including angle snapping, 90-degree rotation and reset.
+- Improved **graph connections** with automatic canvas scrolling and reliable actor linking at any zoom level.
+- Improved **selection highlighting** to emphasize connected actors and links while dimming the rest of the layer.
+- Improved **graph radar identification** with an updated toolbar icon.
+
+#### 3. AI & Automation
+- Improved **AI Console input and layout** with a resizable sidebar, a clearer prompt editor, and support for longer prompts.
+- Improved **AI request handling** with clear queue status and suppression of file digests in closed conversations.
+- Improved **account creation through AI and MCP** with tags and account folders applied in the same operation.
+
+#### 4. Accounts & Transactions
+- Improved **transaction and transfer row actions** with Repeat, Corrective and copying of links, IDs and references.
+- Improved **historical balance reconciliation** with manual checks, scheduled sampling and configurable recovery of missing counter records.
+- Improved **Accounts on the Graph** with individual removal, Clear all, currency labels and readable long account names.
+- Improved **numeric account management** with creation, editing, removal, balance limits, search visibility, and inherited or individual account permissions.
+
+#### 5. Description Editor & Attachments
+- Improved **editing performance in large Markdown blocks** by reducing work on unchanged content.
+- Improved **image viewing** with zoom and panning in chat and attachment previews.
+- Improved **Markdown file previews** to display images referenced from event attachments.
+- Improved **Markdown tables** with visual editing, table insertion and row and column controls.
+- Added **description quoting** in comments, with navigation between quoted fragments and their associated reactions.
+- Improved **file upload feedback** with upload status indicators and warnings before leaving a page with uploads in progress.
+
+#### 6. Events & Planning
+- Improved **event activity previews** so viewing an event no longer replaces its latest meaningful reaction.
+- Improved **event links** with Copy link, Open in new tab, and native browser actions using context menus, modifier keys, or middle-click.
+- Improved **Sign, E-Sign, and Done controls** with consistent icons, action chips, and status updates without reloading.
+
+#### 7. Meetings & Collaboration
+- Improved **call transcripts** with distinct presentation and separate counts for voice and chat messages.
+- Improved **meeting picture-in-picture** to open in chat mode without subtitles overlapping shared content.
+- Improved **meeting notifications** to announce new participants while a call is in the background and provide a return action.
+- Improved **chat message layout** by placing timestamps at the end of the last text line where space allows.
+- Added **per-participant meeting sound settings** to control reminder and ringing sounds for scheduled meetings.
+- Added **file attachments in call transcripts** through clipboard paste, drag and drop, or the file picker.
+- Improved **meeting reactions** with a searchable emoji picker, recent emoji, sender names, and rate limits.
+- Added **Hide from stage** and **Show on stage** controls for other participants’ screen shares in your own meeting view.
+- Improved **Join and Accept notifications** to open calls in a new tab while preserving the current workspace page.
+
+#### 8. Navigation & Notifications
+- Improved **long lists** with consistent Show more and Show less controls.
+- Improved **main navigation** with pinning, automatic hiding and a choice of bottom or left placement.
+- Improved **Stream and Filter tabs** with persistent drag-and-drop ordering and actor colors adapted to light and dark themes.
+- Improved **reaction notifications** with author avatars and direct navigation to the relevant comment or reply.
+- Improved the **Notification Center** so popup notifications also appear in the notification history across supported interfaces.
+- Improved **identifier copying** with Form ID and Form Actor ID chips, compact system-account controls, and contextual tooltips.
+- Improved **runtime navigation** with native browser actions for opening sections in new tabs and a direct Simulator.Account link.
+- Improved **runtime error pages** with clearer recovery actions for connection, navigation and access errors.
+- Improved **notification grouping** with counters for repeated notifications and a collapsible list that preserves distinct messages.
+
+#### 9. Smart Forms & Widgets
+- Improved **legacy Smart Form loading** with a visible progress indicator and a readable presentation in every interface theme.
+
+#### 10. API & Integrations
+- Improved **API initialization** with automatic registration of required scopes and permissions.
+- Improved **graph-layer API pagination** with cursors to prevent skipped or duplicate records when layers change during retrieval.
+
+#### 11. Access Control & Security
+- Improved **session expiry handling** by redirecting users directly to sign-in.
+- Improved **API abuse protection** with configurable rate limits and progressive restrictions for authenticated users and API keys.
+- Improved **workspace membership updates** with user and API-key types and active, blocked or deleted statuses.
+- Added **Group Details** to inspect group members, API keys, permissions and reaction statistics from access lists.
+- Improved **account-service communication security** by routing server-side requests, including graph installation, through internal service addresses.
+- Improved **participant access lists** with profile previews on hover and direct navigation to user actors.
+- Improved **cascade sharing** with API previews of affected permissions and one summary notification per owner.
+- Added optional **allowed-domain filtering for images** to restrict server-side image loading.
+- Improved **dependency security** with updates addressing high- and critical-severity findings.
+
+### Bug Fixes
+
+#### 1. Graphs & Actors
+- Fixed **actor reference fields** displaying plain text instead of links to related actors.
+- Fixed **legacy graph images** missing from the new editor, with placeholders for unavailable images.
+- Fixed errors when **changing an existing actor’s template** in the new interface.
+- Fixed **Open the link panel** to display editable link details, endpoints and attached link actors.
+- Fixed **Time Coordinates** labels and date values being clipped in actor side panels.
+- Fixed **image actors** rendering as circles and failing to open their actor panels from the canvas.
+- Fixed **actor side panels** remaining open after the actor is removed from the graph layer.
+- Fixed **missing hierarchy links** when creating or updating actors through actor-reference form fields.
+- Fixed **nested graph navigation** opening the actor’s relationship graph instead of its internal graph structure.
+- Fixed **graph link placement** when source or target placement identifiers were missing.
+- Fixed **graph radar sizing** when the radar expanded across the screen.
+- Fixed incorrect **Arrange by Groups totals** for actors that remain in place.
+- Fixed **layer and dashboard actor-card actions**, restoring layer removal from graphs and dashboard sharing.
+
+#### 2. Accounts & Transactions
+- Fixed **field history** so Integer and Float values display correctly and changes involving zero are recorded.
+- Fixed **historical account balances** omitting transactions or assigning backdated entries to the wrong date.
+- Fixed **transaction history scrolling and transfer navigation**, restoring access to full transfer details and the account transaction list.
+- Fixed **Repeat transfer** not prefilling values for form-field transfers.
+- Fixed **graph imports and duplication** creating actors without their system accounts and related counters.
+- Fixed **missing graph balances after re-adding a cleared account and currency pair**.
+- Fixed **transaction counters** including declined operations, limit markers, and recalculations; added tools to rebuild historical counts.
+- Fixed **date-range interpretation** when Unix timestamps in seconds were used for balances, history, reactions, and charts.
+
+#### 3. Smart Forms & Widgets
+- Fixed **Smart Form navigation** retaining stale query parameters, dropping URL fragments, and failing in embedded, header, or modal views.
+- Fixed the **Account Template editor** remaining open after saved changes.
+- Fixed **stale Smart Form styles and image references** after releases, editor changes or updates to application files.
+- Fixed **Multiselect chips** preventing users from selecting and copying their text.
+- Fixed **missing user login and profile data** passed to legacy Smart Forms in the new interface.
+- Fixed **Smart Form language selection** ignoring languages configured in the form.
+- Fixed **Widget attachment batches** failing entirely when one uploaded file was rejected.
+
+#### 4. Dashboards & Filters
+- Fixed **Pie, Line, and Stacked Bar totals** after hiding or restoring legend entries, including totals returned by the Dashboard API.
+- Fixed **missing dashboard periods** when the selected date range crosses a daylight-saving time change.
+- Fixed **dashboard editing** being blocked when the source configuration was empty.
+- Fixed **dashboard transaction counts** incorrectly displaying zero.
+- Fixed **keyboard entry of dates and times** in Actors Bag filter conditions.
+- Fixed **Account Template search** for names containing multiple words.
+- Fixed **long template names** expanding Actors Bag rows instead of being truncated.
+- Fixed **Actor Filters creation** opening the general actor dialog instead of the filter dialog.
+
+#### 5. Events & Planning
+- Fixed **blocked API keys in Gantt assignments** and missing Unavailable labels for blocked or deleted assignees.
+- Fixed **event tab links** so reloads and shared URLs restore the selected tab without unintended meeting re-entry.
+- Fixed **Event and User mentions** that did not open event cards or show user previews.
+- Fixed **electronic signing after Sign** becoming unavailable when the actor switched to read-only.
+- Fixed **long event field content overflowing actor cards**.
+- Fixed **Events actor creation in Calendar View** and validation of optional end dates and date ranges.
+- Fixed **outdated event dates in actor panels** after dragging events in the calendar.
+- Fixed **Approve and Execute actions** in actor panels and overlapping borders on workflow reactions.
+- Fixed **event tag lists and loading indicators extending outside their popup**.
+
+#### 6. Meetings & Collaboration
+- Fixed **duplicate and looping messages** when scrolling through chat history.
+- Fixed **hidden-message controls and state** with clearer indicators and preservation of each chat’s selected mode.
+- Fixed **comment history loading** for large discussions, deleted parent messages, and pagination of earlier comments.
+- Fixed **leaving SIP calls** when a participant had already left or the room had closed.
+- Fixed **microphone device names** being clipped in the meeting audio menu.
+- Fixed **call summaries in newly created direct chats** incorrectly appearing in the chat creator’s To Do list.
+- Fixed **clipped chat headers and right-side panels** when opening a conversation.
+- Fixed **Picture-in-Picture reopening after dismissal** when switching browser tabs during a call.
+- Fixed **speaker assignment** for users who access an event through a shared group.
+- Fixed **incoming call notifications on iOS**.
+
+#### 7. Description Editor & Attachments
+- Fixed **copy-paste formatting from Apple Notes** in Firefox on macOS.
+- Fixed **Markdown block selection** so lists, quotes and code apply consistently without including an unselected following paragraph.
+- Fixed **mixed inline formatting** adding spaces inside words when Markdown was saved.
+- Fixed **comment attachment previews**, including image thumbnails, Markdown files and clipped filenames.
+- Fixed **SVG rendering and download file types** for SVG, CSV and JSON attachments.
+- Fixed **HEIC/HEIF uploads** being rejected and added clear preview placeholders where browser image support is unavailable.
+- Fixed **Office document uploads** being rejected as ZIP archives when DOCX, XLSX or PPTX files were allowed.
+- Fixed **attachment and meeting-recording downloads**, preserving original or renamed filenames and handling download and preview links consistently.
+- Fixed **event file uploads and archive downloads** failing with storage and archive-preparation errors.
+- Fixed **large attachment downloads** failing silently or not completing.
+- Fixed **HTML formatting** breaking after an unmatched Markdown opening tag in descriptions.
+- Fixed **text color changes affecting unselected content** in event chat messages.
+- Fixed **file renaming** accepting empty or whitespace-only names.
+
+#### 8. AI & Automation
+- Fixed **Corezoid process creation and updates from AI Console** failing because of connection timeouts.
+- Fixed **actor avatar updates through AI Console** and refreshed their display in actor cards and legacy graphs.
+
+#### 9. Mobile App
+- Fixed **event Chat navigation** unexpectedly triggering sign-in again in the mobile application interface.
+- Fixed **account deletion errors** not being shown in the mobile application.
+- Fixed **iOS Universal Links** opening supported Simulator links in the browser instead of the application.
+
+#### 10. Navigation & Notifications
+- Fixed **email notifications** not being sent for events, access changes and reactions in the new backend.
+- Fixed **updates and notifications for large groups** not reaching members beyond the first 100 users.
+- Fixed **briefly unthemed dialogs, dropdowns and notifications** during runtime initialization and theme changes.
+- Fixed **copy-button tooltips** appearing away from the corresponding identifier.
+
+#### 11. API & Integrations
+- Fixed **Corezoid webhook delivery** and **vector search availability** in the new backend.
+- Fixed **API-key identity in events** being reported as a regular user when no webhook was configured.
+- Fixed **actor-filter validation and examples**, returning clear errors for invalid calendar-filter JSON.
+- Fixed **unknown REST routes** returning the wrong HTTP error status.
+
+#### 12. Access Control & Security
+- Fixed **sensitive-data logging** in account service error handling.
+- Fixed **reaction counts** to respect hidden-comment permissions and refresh correctly when comment visibility changes.
+- Fixed **user and group selection** retaining search text after selection and losing selected group names.
+- Fixed **security issues in embedded messaging, legacy sign-in and configuration access**.
+- Fixed **access remaining active** after user blocking, permission revocation, or webhook removal, including blocked users’ existing real-time connections.
+- Fixed **access-level labels** showing Viewer when a user has higher effective permissions.
+- Fixed **server-side URL validation** issues affecting proxy and metadata requests.
+- Fixed **Safari and iOS sign-in** returning to an error page before the login form could open.
+
+#### 13. Performance & Reliability
+- Fixed **lost or stale changes** after saving actors, templates, comments, attachments and other data through sim-api.
+- Fixed **workspace initialization errors** affecting system actors and real-time messages after a fresh installation.
+- Fixed **database transactions remaining open after service startup**, preventing unnecessary connection retention.
+
+## [0.3.83] - 2026-12-03
+### Helm changes
+
+- ctrl-ai-hermes 0.2.0: the AI long-task Hermes pods (CE-16314, sim-api `ai.long`) next to the AI Console's
+  `sim-ai-hermes`, under `global.control.ctrl_ai_hermes.long` (off by default; renders only with
+  `ctrl_ai_hermes.enabled`). Each `long.instances.<name>` (default `sim-ai-hermes-long` — profile `extraction`,
+  dashboard on — and `sim-ai-hermes-long-est` — `extraction-estimation`) is its own StatefulSet (1 pod, PVC
+  `state-<name>-0`), Services `<name>` / `<name>-headless` (8642, 8643, 9119 with the dashboard), NetworkPolicy and,
+  with `dashboard.host`, Ingress `<name>-dashboard` (`private-nginx`). The profile comes from the
+  `long-hermes-profiles:<long.profiles.tag>` image (init container → `/opt/long-profile`); a new tag rolls the pods.
+  One Secret `sim-ai-hermes-long-env`, optionally an ExternalSecret whose keys may each come from their own remote
+  secret (`externalSecret.data`). The console's objects render byte-identically (README).
+- ctrl-ai-hermes: the console's env loop, placement, egress rules and ExternalSecret are named templates shared with
+  the long instances; its ExternalSecret also takes `secret.externalSecret.data` (per-key remote secrets).
+
+## [0.3.82] - 2026-12-03
+### Helm changes
+
+- ctrl-sim-api: own Postgres settings under `global.control.ctrl_sim_api.config.postgres` — `maxOpenConns` /
+  `maxIdleConns` (per pool) and `replica.enabled` / `host` / `port`: a read replica for sim-api ONLY. The global
+  `global.db.secret.slave` switch also moves server and control-tasks to the replica; with it unchanged (and nothing
+  set) the render is byte-identical. The replica is reached directly, not through pgbouncer — cap it with
+  `maxOpenConns`.
+
 ## [0.3.81] - 2026-11-11
 ### Helm changes
 
@@ -508,31 +944,6 @@ All notable changes to this project will be documented in this file.
 - Fixed HTML entities being rendered incorrectly in bot prompts and responses.
 - Fixed several Smart Form, Event, Chat, and navigation UI issues.
 - Fixed multiple production and deployment configuration issues.
-
-## [0.3.76] - 2026-09-16
-### Helm changes
-- mf-api: render the five config keys the service grew after the sub-chart landed, all of them
-  silently absent until now — `config.Load` does not require them and `MigrationConfig.Validate`
-  does not check them, so a pod came up looking healthy and failed per request instead.
-  - `cc_api.ai_url` / `ai_model` from `mf-api.ccApi.aiUrl` / `aiModel`, and `cc_api.ai_token` from
-    the new secret key `ccAiToken` (env `MF_API_CC_AI_TOKEN`) — the upstream LLM a cc-api session
-    runs on. Without `ai_model` a dto-fill run refuses to start.
-  - `migration.source_form_id` — the form behind `/api/v1/sources`; unset sent the analysis worker
-    at form 0.
-  - `migration.public_gantt_graph_id` — the shared graph anonymous sessions' Gantt layers hang on;
-    unset failed an anonymous `/api/v1/init`.
-  - `cc_api.callback_url` from `mf-api.ccApi.callbackUrl` — an override for where cc-api posts a
-    session callback; empty keeps the `app.url` + route fallback, which is what dev and pre want.
-- values: the same six under `global.control.mf-api`, empty/0 by default; dev and pre fill them.
-
-## [0.3.75] - 2026-09-11
-### Helm changes
-- mf-api: new optional sub-chart (`charts/mf-api`, condition `global.control.mf-api.enabled`) for
-  the Migration Factory API — deployment, service, configmap (`config.json`), secret, serviceaccount
-  and an opt-in ServiceMonitor. Stateless: no database, no init containers.
-- ingress: `ingress-mf-api.yaml` publishes it on `global.control.mf-api.mfApiDomain`, overriding
-  `cors-allow-headers` to add `X-Auth-Token` and `X-Session-Ref`, which the service reads.
-- values: `global.control.mf-api` block, disabled by default.
 
 ## [0.3.74] - 2026-08-19
 ### Helm changes

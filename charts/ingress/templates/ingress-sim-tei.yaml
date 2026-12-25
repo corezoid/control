@@ -1,0 +1,34 @@
+{{- /* sim-tei on its own Ingress, open only to simTei.allowSourceRange (comma-separated CIDRs).
+     TEI has no auth: without this list the shared Ingress publishes it to everybody. */}}
+{{- if and (hasKey .Values.global.control "simTei") .Values.global.control.simTei.enabled .Values.global.control.simTei.teiDomain .Values.global.control.simTei.allowSourceRange -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "control.fullname" . }}-sim-tei
+  labels:
+    {{- include "control.labels" . | nindent 4 }}
+  annotations:
+    {{- include "control.ingressAnnotations" . | nindent 4 }}
+    nginx.ingress.kubernetes.io/whitelist-source-range: {{ .Values.global.control.simTei.allowSourceRange | quote }}
+spec:
+  {{- if .Values.global.control.ingress.className }}
+  ingressClassName: {{ .Values.global.control.ingress.className }}
+  {{- end }}
+  {{- if .Values.global.control.ingress.tls }}
+  tls:
+    - hosts:
+        - {{ .Values.global.control.simTei.teiDomain }}
+      secretName: tls-sim-tei
+  {{- end }}
+  rules:
+    - host: {{ .Values.global.control.simTei.teiDomain }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sim-tei-service
+                port:
+                  number: 80
+{{- end }}

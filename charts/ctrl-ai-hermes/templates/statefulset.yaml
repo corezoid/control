@@ -31,7 +31,7 @@ in ctrl_sim_api.config.ai.hermes.shards of these values; shardsConfiguredInSimAp
 #    them first (config.ai hermes.shards: <name>-<N>.<name>-headless.<namespace>.svc.cluster.local).
 #  - the run credential (the person's token, for one turn) arrives from sim-api over HTTP into /data/runs,
 #    a tmpfs: never on disk. The model spend ledger (/data/model-spend.jsonl) is on the volume, so the
-#    gateway's budget fuse survives restarts.
+#    gateway's spend ledger survives restarts.
 #  - the state volume must be block storage (EBS): on EFS/NFS the gateway refuses its profile lock
 #    ("Cannot reserve gateway profiles: unsafe gateway lock owner or type") and exits 1.
 apiVersion: apps/v1
@@ -64,24 +64,7 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if $global_data.imagePullSecrets }}
-      imagePullSecrets:
-      {{- range $pullSecret := $global_data.imagePullSecrets }}
-        - name: {{ $pullSecret }}
-      {{- end }}
-      {{- end }}
-      {{- with $placement.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with $placement.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with $placement.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "ctrl-ai-hermes.podScheduling" (dict "pullSecrets" $global_data.imagePullSecrets "placement" $placement) }}
       containers:
         - name: hermes
           image: {{ include "ctrl-ai-hermes.imageUrl" . | quote }}
@@ -100,14 +83,8 @@ spec:
             # the simulator-ai MCP calls http://127.0.0.1:9100 (loopback only); serve forwards it to sim-api
             - name: HERMES_SIM_API_UPSTREAM
               value: {{ printf "ctrl-sim-api-service:%d" (int64 $h.simApiPort) | quote }}
-            {{- range $k, $v := $h.env }}
-            {{- /* values parse numbers as float64: whole ones as integers, not 1e+06 */}}
-            {{- $s := toString $v }}
-            {{- if kindIs "float64" $v }}{{ if eq $v (floor $v) }}{{ $s = printf "%d" (int64 $v) }}{{ end }}{{ end }}
-            {{- if and (ne $k "HERMES_SIM_API_UPSTREAM") (ne $s "") (ne $s "<nil>") }}
-            - name: {{ $k }}
-              value: {{ $s | quote }}
-            {{- end }}
+            {{- with include "ctrl-ai-hermes.envItems" (dict "env" $h.env "skip" (list "HERMES_SIM_API_UPSTREAM")) | trim }}
+            {{- . | nindent 12 }}
             {{- end }}
           readinessProbe:
             httpGet: { path: /health, port: api }

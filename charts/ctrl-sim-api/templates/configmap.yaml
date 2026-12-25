@@ -15,7 +15,16 @@ data:
     log_level: {{ .Values.global.control.ctrl_sim_api.log_level | default "info" }}
     debug_errors: {{ .Values.global.control.ctrl_sim_api.debug_errors | default false }}
     trackUrl: https://{{- include "control.Domain" . }} # Control Admin domain
-    {{- /* web clients on an origin other than trackUrl that may receive the OAuth code (sim-api SEC-1423) */}}
+    {{- /* graph-installer of the AI long tasks' templates (sim-api ai.long.kinds[].templates): config.graphInstallerUrl,
+         else the one pong-server uses (global.control.graphInstallerDomain); none — a kind with templates is refused */}}
+    {{- $graphInstallerUrl := ($ctrl_sim_api_config | default dict).graphInstallerUrl }}
+    {{- if and (not $graphInstallerUrl) .Values.global.control.graphInstallerDomain }}
+    {{- $graphInstallerUrl = printf "https://%s" .Values.global.control.graphInstallerDomain }}
+    {{- end }}
+    {{- with $graphInstallerUrl }}
+    graphInstallerUrl: {{ . | quote }}
+    {{- end }}
+    {{- /* web clients on an origin other than trackUrl that may receive the OAuth code (sim-api) */}}
     {{- with ($ctrl_sim_api_config | default dict).authReturnUrls }}
     authReturnUrls:
       {{- toYaml . | nindent 6 }}
@@ -23,6 +32,13 @@ data:
     {{- /* remote smart form deploy: this installation's name and its trusted peers (sim-api docs/14-remote-deploy.md); keep peers.trusted[].secret a ${aws:…} reference */}}
     {{- with ($ctrl_sim_api_config | default dict).peers }}
     peers:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- /* graph templates Market (sim-api docs/api/market.md, CE-16500): workspaceId, graphRef, remotes (catalogs of
+         linked environments), serveTo (environments served this one's catalog), graphInstallerGroups; remotes and
+         serveTo name peers.trusted entries. Absent = no Market here */}}
+    {{- with ($ctrl_sim_api_config | default dict).market }}
+    market:
       {{- toYaml . | nindent 6 }}
     {{- end }}
     metrics:
@@ -66,12 +82,29 @@ data:
         keyfile: {{ .Values.global.db.ssl.keyfile | default "./configs/ssl/client.key" }}
       {{- end }}
       {{- end }}
+      {{- /* sim-api's own Postgres settings: global.control.ctrl_sim_api.config.postgres
+             maxOpenConns / maxIdleConns  - per pool (primary and each replica); the replica is reached
+                                            directly, NOT through pgbouncer, so cap it here
+             replica.enabled / host / port - read replica for sim-api only (the global
+                                            db.secret.slave switch also moves server and control-tasks) */}}
+      {{- $pg := ($ctrl_sim_api_config | default dict).postgres | default dict }}
+      {{- with $pg.maxOpenConns }}
+      maxOpenConns: {{ . }}
+      {{- end }}
+      {{- with $pg.maxIdleConns }}
+      maxIdleConns: {{ . }}
+      {{- end }}
+      {{- $replica := $pg.replica | default dict }}
+      {{- $globalSlave := false }}
       {{- if .Values.global.db.secret.slave }}
       {{- if .Values.global.db.secret.slave.enabled }}
-      slaves:
-        - host: {{ .Values.global.db.secret.data.dbslavehost }}
-          port: {{ .Values.global.db.secret.data.dbslaveport }}
+      {{- $globalSlave = true }}
       {{- end }}
+      {{- end }}
+      {{- if or $replica.enabled $globalSlave }}
+      slaves:
+        - host: {{ $replica.host | default .Values.global.db.secret.data.dbslavehost }}
+          port: {{ $replica.port | default .Values.global.db.secret.data.dbslaveport | default 5432 }}
       {{- end }}
 
     {{- if and (hasKey .Values.global.redis "cluster") (.Values.global.redis.cluster.enable) }}
@@ -107,6 +140,23 @@ data:
       {{- end }}
       {{- end }}
     {{- end }}
+    {{- if not (include "control.redisPubSubOnCluster" .) }}
+    redisPubSub: # CE-16413: the bus (API, REALTIME, ASYNC_TASKS*); the same host:port reuses the redis connection
+      host: ${REDIS_PUBSUB_HOST}
+      port: ${REDIS_PUBSUB_PORT}
+      database: ${REDIS_DATABASE}
+      password: {{ include "control.redisPubSubPassword" . }}
+      {{- if .Values.global.redis.ssl }}
+      {{- if .Values.global.redis.ssl.enabled }}
+      ssl: # the same TLS settings as redis
+        enabled: {{ .Values.global.redis.ssl.enabled }}
+        insecure_skip_verify: {{ .Values.global.redis.ssl.insecure_skip_verify | default false }}
+        cacertfile: {{ .Values.global.redis.ssl.cacertfile | default "./configs/ssl/ca.crt" }}
+        certfile: {{ .Values.global.redis.ssl.certfile | default "./configs/ssl/client.crt" }}
+        keyfile: {{ .Values.global.redis.ssl.keyfile | default "./configs/ssl/client.key" }}
+      {{- end }}
+      {{- end }}
+    {{- end }}
 
     corezoid:
       host: https://{{ .Values.global.control.apiCorezoidDomain }}
@@ -133,6 +183,9 @@ data:
     sa:
       url: https://{{ .Values.global.control.auth.domain }}
       secretKey: {{ if include "control.existingSecretName" . }}${CONTROL_SA_SECRET_KEY}{{ else }}{{ .Values.global.control.auth.key }}{{ end }}
+      {{- if include "control.saKeyNextName" . }}
+      secretKeyNext: ${CONTROL_SA_SECRET_KEY_NEXT}
+      {{- end }}
       {{- /* CE-16153: register sim-api as account's version 2 notify URL (sim-api docs/06-auth-and-access.md) */}}
       {{- with ($ctrl_sim_api_config | default dict).saNotify }}
       notify:
@@ -141,8 +194,13 @@ data:
 
     {{- if .Values.global.control.livekit }}
     livekit:
+      {{- if include "control.livekitFromSecret" . }}
+      apiKey: ${LIVEKIT_API_KEY}
+      apiSecret: ${LIVEKIT_API_SECRET}
+      {{- else }}
       apiKey: {{ .Values.global.control.livekit.apiKey | default "myapikey" }}
       apiSecret: {{ .Values.global.control.livekit.apiSecret | default "secret" }}
+      {{- end }}
       storage:
         bucket: {{ .Values.global.control.livekit.storage.bucket | default "mw-dev-common-1-euw1-livekit" }}
         region: {{ .Values.global.control.livekit.storage.region | default "eu-west-1" }}
@@ -225,6 +283,10 @@ data:
     systemAccounts:
       {{- toYaml . | nindent 6 }}
     {{- end }}
+    {{- with .Values.global.control.transactionsTextSearch }}
+    transactionsTextSearch:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
     {{- if $ctrl_sim_api_config }}
     {{- with $ctrl_sim_api_config.transactions }}
     transactions:
@@ -238,7 +300,7 @@ data:
     kafka:
       {{- toYaml . | nindent 6 }}
     {{- end }}
-    {{- /* CE-16139: trusted internal webhook hosts that resolve to private IPs (SSRF guard, sim-api docs/09-realtime.md §6) */}}
+    {{- /* CE-16139: trusted internal webhook hosts that resolve to private IPs (address check, sim-api docs/09-realtime.md §6) */}}
     {{- with $ctrl_sim_api_config.webhooks }}
     webhooks:
       {{- toYaml . | nindent 6 }}
@@ -248,7 +310,12 @@ data:
     vectorizer:
       {{- toYaml . | nindent 6 }}
     {{- end }}
-    {{- /* AI Console: the agent runtime, its Hermes server and budget (sim-api config/example.yml, docs/simulator-ai-architecture.md "Розгортання на EKS"); keep ai.hermes.token and ai.hermes.runCredentialToken ${aws:…} references */}}
+    {{- /* CE-16456: search options (sim-api config/example.yml): search.queryLog, search.feedback; both off by default */}}
+    {{- with $ctrl_sim_api_config.search }}
+    search:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- /* AI Console: the agent runtime and its Hermes server (sim-api config/example.yml, docs/simulator-ai-architecture.md "Розгортання на EKS"); keep ai.hermes.token and ai.hermes.runCredentialToken ${aws:…} references */}}
     {{- with $ctrl_sim_api_config.ai }}
     ai:
       {{- toYaml . | nindent 6 }}

@@ -60,70 +60,69 @@ spec:
         {{ include "InitWait.postgres" . | nindent 8 }}
       containers:
         - name: {{ .Values.appName }}
-          image: {{ .Values.global.imageRegistry }}/utils/bitnami/pgbouncer:latest
-          imagePullPolicy: Always
+          image: {{ .Values.global.imageRegistry }}/public/pgbouncer:{{ .Values.image.tag }}
+          imagePullPolicy: IfNotPresent
           env:
-            - name: POSTGRESQL_USERNAME
+            - name: DB_USER
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbuser
             {{- if include "control.existingSecretName" . }}
-            - name: POSTGRESQL_PASSWORD
+            - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.existingSecretName" . }}
                   key: {{ include "control.existingSecretKey" (list . "dbPassword") }}
             {{- else }}
-            - name: POSTGRESQL_PASSWORD
+            - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbpwd
             {{- end }}
-            - name: PGBOUNCER_STATS_USERS
+            - name: STATS_USERS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbuser
-            - name: POSTGRESQL_HOST
+            - name: DB_HOST
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbhost
-            - name: POSTGRESQL_PORT
+            - name: DB_PORT
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbport
-            - name: POSTGRESQL_DATABASE
+            - name: DB_NAME
               valueFrom:
                 secretKeyRef:
                   name: {{ include "control.postgresSecretName" . }}
                   key: dbname
-            - name: PGBOUNCER_DATABASE
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "control.postgresSecretName" . }}
-                  key: dbname
-            - name: PGBOUNCER_PORT
+            - name: LISTEN_PORT
               value: "5432"
-            - name: PGBOUNCER_IGNORE_STARTUP_PARAMETERS
+            - name: IGNORE_STARTUP_PARAMETERS
               value: "extra_float_digits"
-            - name: PGBOUNCER_MAX_CLIENT_CONN
+            - name: MAX_CLIENT_CONN
               value: {{ .Values.global.db.maxclientconn | quote }}
-            - name: PGBOUNCER_DEFAULT_POOL_SIZE
+            - name: DEFAULT_POOL_SIZE
               value: {{ .Values.global.db.default_pool_size | quote }}
-            - name: PGBOUNCER_RESERVE_POOL_SIZE
+            - name: RESERVE_POOL_SIZE
               value: {{ .Values.global.db.reserve_pool_size | default "400" | quote }}
-            - name: PGBOUNCER_POOL_MODE
+            - name: POOL_MODE
               value: {{ .Values.global.db.default_pool_mode }}
-            - name: PGBOUNCER_RESERVE_POOL_TIMEOUT
+            - name: RESERVE_POOL_TIMEOUT
               value: "2"
-            - name: PGBOUNCER_SERVER_IDLE_TIMEOUT
+            - name: SERVER_IDLE_TIMEOUT
               value: "15"
-            - name: PGBOUNCER_AUTH_TYPE
+            - name: AUTH_TYPE
               value: {{ .Values.global.db.auth_type | default "md5" | quote }}
+            # Keep the password as is in userlist.txt: with an md5 hash pgbouncer can log in
+            # to the server only via md5, and fails if the role password is stored as SCRAM.
+            - name: USERLIST_PLAIN
+              value: "true"
             {{ $loglevel := .Values.global.db.bouncer_log_level }}
             {{- if eq $loglevel "debug" }}
             - name: VERBOSE
@@ -133,6 +132,17 @@ spec:
           - containerPort: 5432
           resources:
             {{ .Values.global.db.bouncer_resources | toYaml | indent 12 | trim }}
+          # The open port alone does not show that pgbouncer can log in to the database.
+          # Until this query passes, a rolling update keeps the previous pods.
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - PGPASSWORD="$DB_PASSWORD" PGCONNECT_TIMEOUT=4 psql -h 127.0.0.1 -p 5432 -U "$DB_USER" -d "$DB_NAME" -tAc 'select 1'
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
           readinessProbe:
             tcpSocket:
               port: 5432
@@ -156,6 +166,7 @@ spec:
         - name: {{ $pullSecret }}
       {{- end }}
       {{- end }}
+      {{- with (include "control.topologySpread" (dict "enabled" (ne (toString .Values.global.db.bouncer_topologySpread) "false") "labels" (include "pgbouncer.labels" .)) | trim) }}{{ . | nindent 6 }}{{- end }}
       {{- with .Values.global.control.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
@@ -164,4 +175,6 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+---
+{{- include "control.pdb" (dict "ctx" . "data" (dict "pdb" (.Values.global.db.bouncer_pdb | default dict)) "labels" (include "pgbouncer.labels" .)) }}
 {{- end }}

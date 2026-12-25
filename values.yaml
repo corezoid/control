@@ -78,6 +78,13 @@ global:
         cpu: "100m"
         memory: "100Mi"
     bouncer_log_level: debug
+    # PodDisruptionBudget for pgbouncer (rendered with the bouncer); enabled: false to drop it.
+    # Set minAvailable or maxUnavailable (maxUnavailable wins); with neither it is
+    # maxUnavailable 1: a one-replica install can still drain its node, two or more keep one serving.
+    bouncer_pdb:
+      enabled: true
+    # Spread pgbouncer pods over nodes (soft, ScheduleAnyway). false to turn off.
+    bouncer_topologySpread: true
     # Maximum number of client connections allowed.
     maxclientconn: "100000"
     # How many server connections to allow per user/database pair. Can be overridden in the per-database configuration.
@@ -104,6 +111,9 @@ global:
       master_name: "mymaster"
 #     cluster:
 #       enable: false
+#       ## CE-16413: false moves the bus (API, REALTIME, ASYNC_TASKS, ASYNC_TASKS_CANCEL) off the cluster
+#       ## to the standalone Redis at secret.data.host_PubSub / port_PubSub. Default true: the bus stays on the cluster.
+#       # pubsub: true
 #       nodes:
 #         - host: "redis-cluster-0.redis-cluster"
 #           port: "6379"
@@ -116,7 +126,13 @@ global:
       ## false - secret should be created manually
       create: true
       name: "redis-secret"
-      # you can specify different servers for redis for cache and PubSub  - or specify the same server in variables
+      ## CE-16413: with existingSecretName, true takes the bus password from its password_PubSub key
+      ## (otherwise the bus uses `password`, as before). Without an existing secret, a non-empty
+      ## data.password_PubSub does the same.
+      # usePasswordPubSub: false
+      # you can specify different servers for redis for cache and PubSub  - or specify the same server in variables.
+      # All services (server, realtime, control-tasks, ctrl-sim-api) put the bus (API, REALTIME, ASYNC_TASKS,
+      # ASYNC_TASKS_CANCEL) on host_PubSub / port_PubSub; the same host:port as host / port shares one connection.
       data:
         host: "redis-master"
         port: "6379"
@@ -174,7 +190,7 @@ global:
     #     requests: {cpu: 10m, memory: 16Mi}
     #     limits: {cpu: 100m, memory: 64Mi}
     initResources: {}
-    # MARKETPLACE SEC-07: read the platform secrets from a pre-created Secret
+    # MARKETPLACE: read the platform secrets from a pre-created Secret
     # instead of rendering them from values. When `name` is set:
     #   - apiSecret, superAdminApiKey, auth.key (saSecretKey) and the app DB password
     #     (global.db.secret.data.dbpwd) are NOT rendered into any ConfigMap or plain env;
@@ -197,6 +213,14 @@ global:
         superAdminApiKey: superAdminApiKey
         authKey: saSecretKey
         dbPassword: dbpwd
+        # with livekit.apiFromExistingSecret: true
+        # livekitApiKey: livekitApiKey
+        # livekitApiSecret: livekitApiSecret
+    # livekit:                       # meetings (sim-meet); absent = no meetings
+    #   url: wss://meet.example.org
+    #   apiFromExistingSecret: true  # API key/secret from existingSecret (livekitApiKey/livekitApiSecret)
+    #                                # instead of apiKey/apiSecret literals in the ConfigMaps
+    #   storage: {bucket: ..., region: ...}
     scylladb:
       # if internal true - create and use internal ScyllaDB
       # if internal false - enable external server with ScyllaDB
@@ -215,7 +239,6 @@ global:
     apiVersion: '1.0'
     # Secret for submitting requests between Control applications.
     apiSecret: "YOUR_API_SECRET"
-    browserExtensionsSecret: "YOUR_BROWSER_EXTENSIONS_SECRET"
     googleApiKey: "YOUR_GOOGLE_API_KEY"
     # Superadmin API key
     superAdminApiKey: "YOUR_SUPERADMIN_API_KEY"
@@ -244,6 +267,10 @@ global:
       name: "control-auth-name-public"
       key: "YOUR_SA_AUTH_KEY"
       domain: "account.corezoid.local"
+      # Second shared key, accepted while `key` is being replaced. Only from a pre-created Secret; empty = off
+      keyNextSecret:
+        name: ""
+        key: "saSecretKeyNext"
 
     # Sub-domain for Control
     controlSubDomain: "control"
@@ -438,6 +465,24 @@ global:
             min: 5
             max: 200
             idle: 30000
+        # CE-16543: pong reads the large cache keys (actor_, form_, accessRulesAll_,
+        # accountLinkedActors_, actorAttachments_) from a Redis replica. The address is the switch;
+        # without it every read goes to the primary. Writes, sessions, locks and the bus stay on the
+        # primary; a key this pod wrote in the last 2 s, a replica that fails its sync probe
+        # (100 ms) and a failed replica read all go to the primary. Password and db are redis's.
+        # Metrics: redis_replica_reads_total{prefix,route}, redis_replica_up,
+        # redis_reply_bytes_total{node}.
+        # redisReplica:
+        #   # standalone redis (global.redis.cluster off): the replica or the ElastiCache reader endpoint
+        #   host: "mw-prod-smltr-mw-1-ro.xxxxxx.euw1.cache.amazonaws.com"
+        #   port: 6379
+        #   # global.redis.cluster on: seed nodes of a second cluster client reading slot replicas
+        #   # nodes:
+        #   #   - host: "valkey-cluster-dev.valkey-cluster-dev.svc.cluster.local"
+        #   #     port: 6379
+        #   # rollout: N extra server pods (Deployment server-redis-replica-canary) read the replica
+        #   # while the main Deployment does not; remove the key to switch every pod over
+        #   # canaryReplicas: 1
         scylladb:
           contactPoints: [SCYLLADB_HOST]
           localDataCenter: eu-west
@@ -508,7 +553,7 @@ global:
       # config:
       #   # Origins (scheme://host[:port]) of web clients on an origin other than trackUrl
       #   # (runtime, Flutter web) that may receive the OAuth code; login from any other
-      #   # origin is refused with "returnUrl is not allowed" (sim-api SEC-1423; older
+      #   # origin is refused with "returnUrl is not allowed" (sim-api; older
       #   # sim-api ignores the key).
       #   authReturnUrls:
       #     - https://app.example.com
@@ -519,6 +564,11 @@ global:
       #     missesPerMinute: 30           # short Smart Form URL misses per client per minute
       #   kafka:
       #     broadcast: {enabled: false}
+      # Extra environment of the sim-api container, for ${VAR} references in config (e.g. ai.hermes.token:
+      # ${HERMES_API_KEY}) without literals in the ConfigMap. envFrom: [{secretRef: {name: ...}}];
+      # extraEnv: [{name: ..., valueFrom: ...}]. Empty = none.
+      envFrom: []
+      extraEnv: []
       persistantVolumeClaimName: "ctrl-sim-api-pvc"
       persistantVolumeClaimCreate: false
       pullPolicy: IfNotPresent
@@ -540,9 +590,12 @@ global:
         createHPA: false
       # MARKETPLACE CH-03: optional PodDisruptionBudget (charts/<component>/templates/pdb.yaml).
       # Set maxUnavailable instead of minAvailable to use it; maxUnavailable wins when both are set.
+      # On for sim-api (2+ replicas): a node drain keeps one pod serving /api/2.0/rpc. With neither
+      # key set it is maxUnavailable 1.
       pdb:
-        enabled: false
-        minAvailable: 1
+        enabled: true
+      # Spread sim-api pods over nodes (soft, ScheduleAnyway). false to turn off.
+      topologySpread: true
       resources:
         limits:
           memory: 600Mi
@@ -560,6 +613,11 @@ global:
 
     control_tasks:
       pullPolicy: IfNotPresent
+      # CE-16542: control-tasks calls control's papi at http://server-service:<serverPort> inside the
+      # cluster. Set controlHost (host[:port], no scheme) to go elsewhere; controlProtocol defaults to
+      # global.control.protocol (https) then.
+      # controlHost: ""
+      # controlProtocol: https
       annotations:
         prometheus.io/path: /metrics
         prometheus.io/port: "9000"
@@ -655,6 +713,9 @@ global:
     #       - MKNOD
 
     ingress:
+      # pathType of /api/2.0 and the download paths. By default Prefix on an AWS ALB (className or annotations) and
+      # ImplementationSpecific elsewhere: ingress-nginx with strict path validation refuses a '.' under Prefix.
+      # apiPathType: Prefix
       enabled: true
       className: "internal-nginx"
       annotations: {}
@@ -671,7 +732,7 @@ global:
     #               operator: In
     #               values:
     #                 - control-1
-    # imageProxy — SSRF guard for /api/1.0/image and /api/1.0/proxy (CE-15693).
+    # imageProxy — address check for /api/1.0/image and /api/1.0/proxy (CE-15693).
     # Block absent = app defaults. A host is allowed when it resolves to a PUBLIC
     # address OR is listed in allowedHosts (server 5.185+: the list is an exception,
     # not an allowlist-only mode). The platform's own origins (trackUrl,
@@ -683,6 +744,7 @@ global:
     # imageProxy:
     #   enabled: true             # false -> all proxy endpoints return 403
     #   allowSelfHosts: true
+    #   allowlistOnly: false      # true -> only allowedHosts + own origins are fetched (server with CE-16460)
     #   allowedHosts:
     #     - auth.example.com
     #     - "*.internal.example.com"
@@ -692,6 +754,15 @@ global:
     # rendered into both). Set enabled: false per client to stop it.
     # sim-api also reads workers / queueSize.
     systemAccounts:
+      enabled: true
+    # transactionsTextSearch — search of transactions and transfers by the text of a comment
+    # (server 5.196+). enabled: false: the UI hides the search, the API answers 400 to a text,
+    # title_search is no longer written. For hosts where its GIN indexes slow the INSERTs down.
+    # The indexes of an existing database are dropped by hand AFTER the switch-off: pong-server
+    # docs/runbooks/transactions-text-search.md (CE-16618).
+    # sim-api gets the key too, but does not support it yet: it still searches and writes
+    # title_search, so do NOT drop the indexes on a host where sim-api runs.
+    transactionsTextSearch:
       enabled: true
     # counters — ScyllaDB counters tuning for the server (block absent = app defaults).
     # counters:
@@ -859,7 +930,7 @@ global:
       tolerations: []
       affinity: {}
       # /etc/hosts entries for the pod. mf-api posts to callback URLs its
-      # caller names and refuses any that resolve to a private address (SSRF
+      # caller names and refuses any that resolve to a private address (address check
       # guard); a host the cluster's DNS answers with an internal address
       # (split-horizon, e.g. www.corezoid.com) is pinned here to its public
       # one. Static: a host whose public addresses change needs this updated.
@@ -1015,6 +1086,8 @@ global:
             name: aws-global-secretsmanager
             kind: ClusterSecretStore
           keys: [LITELLM_API_KEY, HERMES_API_KEY, HERMES_CREDENTIAL_KEY]
+          # optional, next to or instead of keys: [{secretKey, remoteKey (default remoteKey), property (default secretKey)}]
+          # data: []
       # ctrl-sim-api's port (its chart's ctrlSimApiPort, 9000): HERMES_SIM_API_UPSTREAM = ctrl-sim-api-service:<this>,
       # and the NetworkPolicy's egress to sim-api.
       simApiPort: 9000
@@ -1027,7 +1100,11 @@ global:
         HERMES_JEV_UPSTREAM_URL: "" # e.g. http://litellm.<ns>.svc.cluster.local:4000/typesafe/v1/systemone
         HERMES_MODEL: "" # required, e.g. bedrock-claude-sonnet-5-5
         HERMES_ROUTER_MODEL: "" # e.g. bedrock-claude-haiku-5-5
-        # the gateway's fuse over its spend ledger: the whole ledger, or a rolling window when WINDOW_HOURS is set
+        # the public address of the same LiteLLM, as Single Account names it next to a person's key (its /ai url), e.g.
+        # https://litellm.example.com; required when HERMES_MODEL_UPSTREAM_URL is the in-cluster address: the gateway
+        # refuses a key that names another host
+        HERMES_MODEL_PUBLIC_URL: ""
+        # the gateway's own spend fuse: read by images up to 0.21.0 ($10 per 24 h when unset), ignored by newer ones
         HERMES_MODEL_BUDGET_USD: "100"
         HERMES_MODEL_BUDGET_WINDOW_HOURS: "24"
         HERMES_CONNECTORS: simulator-ai,corezoid
@@ -1064,6 +1141,152 @@ global:
         litellmPort: 4000
         extraIngress: []
         extraEgress: []
+      # AI long tasks (CE-16314, sim-api ai.long): one Hermes per long-hermes-profiles profile, next to the console.
+      # Each instance is its own StatefulSet <name> (1 pod, its own state PVC state-<name>-0), Services <name> and
+      # <name>-headless, NetworkPolicy and, with a dashboard host, Ingress <name>-dashboard. Renders only with
+      # ctrl_ai_hermes.enabled; sim-api's ai.long.shards point at http://<name>.<namespace>.svc.cluster.local:8642.
+      # Image, pullPolicy, simApiPort, podSecurityContext/securityContext are the console's.
+      long:
+        enabled: false
+        # Image tag / workspace; default the console's (ctrl_ai_hermes.tag / .repotype). repotype also resolves
+        # the profiles image.
+        # tag: ""
+        # repotype: ""
+        # The Secret every long instance reads (envFrom): LITELLM_API_KEY, HERMES_API_KEY (= sim-api's token for
+        # ai.long), HERMES_CREDENTIAL_KEY; optional TAVILY_API_KEY, EXA_API_KEY, FIRECRAWL_API_KEY (web search /
+        # extract) and HERMES_DASHBOARD_BASIC_AUTH_USERNAME / _PASSWORD / _SECRET. An existing Secret, or rendered
+        # from the secret store when externalSecret.enabled.
+        secret:
+          name: sim-ai-hermes-long-env
+          externalSecret:
+            enabled: false
+            # keys: each a property of this one remote secret (needs remoteKey)
+            remoteKey: ""
+            keys: []
+            # data: each key from its own remote secret — [{secretKey, remoteKey (default the remoteKey above),
+            # property (default secretKey)}], e.g. the console's keys from /<cluster>/sim-ai-hermes-<env> and the
+            # dashboard's from another one. List only keys present in the store: a missing one fails the whole sync.
+            data: []
+            refreshInterval: 5m
+            secretStoreRef:
+              name: aws-global-secretsmanager
+              kind: ClusterSecretStore
+        # The profiles: an image holding /profiles/<profile>/… (pong/long-hermes-profiles), pulled with
+        # global.imagePullSecrets from {global.imageRegistry}/{long.repotype | repotype | global.repotype}/<repository>
+        # (or {image.registry}/<repository> when image.registry is set). The init container copies
+        # /profiles/<instance.profile>/ into /opt/long-profile, or with instance.profiles the whole /profiles/ into
+        # /opt/long-profiles (read-only in the gateway).
+        profiles:
+          image:
+            repository: long-hermes-profiles
+            # registry: ""
+          # Required when long.enabled: the image tag (a commit SHA; quote it). The profiles repo CI sets it through
+          # pong/control-deploy (APP_NAME=ctrl_ai_hermes.long.profiles). A new tag rolls the pods (annotation
+          # ctrl-ai-hermes/profiles-tag).
+          tag: ""
+          pullPolicy: IfNotPresent
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+        terminationGracePeriodSeconds: 60
+        podAnnotations:
+          karpenter.sh/do-not-disrupt: "true" # an iteration runs up to HERMES_RUN_TIMEOUT (2 h)
+        # Every long instance's environment; an instance's env overrides it key by key ("" there removes a key for
+        # that instance, null here removes a default for all). Rendered as the console's env (empty values are left
+        # out); HERMES_SIM_API_UPSTREAM, HERMES_PROFILE, HERMES_PROFILE_DIR, HERMES_PROFILES_DIR, HERMES_PROFILES_SELECT,
+        # HERMES_DASHBOARD(_PORT) are the chart's.
+        env:
+          HERMES_MODEL_PROVIDER: litellm
+          HERMES_MODEL_UPSTREAM_URL: "" # required, e.g. http://litellm.<ns>.svc.cluster.local:4000/v1/messages
+          HERMES_MODEL_PUBLIC_URL: "" # as the console's
+          HERMES_MODEL: "" # required, e.g. bedrock-claude-sonnet-5-5
+          HERMES_MEMORY: "on"
+          # Hermes' learning (user profile, nudges, curator, skill_manage): the pod's own, not per workspace
+          HERMES_LEARNING: "off"
+          # a short tool manifest, schemas loaded on demand (not ~150 MCP schemas in every call)
+          HERMES_TOOL_SEARCH: "on"
+          HERMES_WEB_EXTRACT_BACKEND: tavily
+          HERMES_CONNECTORS: simulator-ai
+          HERMES_MCP_PROFILE: console
+          HERMES_MCP_GROUPS_PROFILE: console-full
+          HERMES_REASONING_EFFORT: medium
+          HERMES_MODEL_BUDGET_USD: "100" # as the console's
+          HERMES_MODEL_BUDGET_WINDOW_HOURS: "24"
+          # one iteration of a long task: = sim-api ai.long.iterationTimeoutSeconds
+          HERMES_MAX_TURNS: "300"
+          HERMES_MAX_TOOL_CALLS: "300"
+          HERMES_RUN_TIMEOUT: "7200"
+          HERMES_MAX_CONCURRENT_RUNS: "2"
+          HERMES_TODO: "on"
+          HERMES_EXTRA_TOOLSETS: "web,vision"
+        # One StatefulSet per entry, keyed by its name (≤ 52 chars). Keys: enabled (default true; null removes the
+        # entry), profile or profiles (one of them, below), dashboard.enabled / .host (host → Ingress), env,
+        # resources (default long.resources).
+        #   profile: one profiles directory (HERMES_PROFILE, HERMES_PROFILE_DIR) — sim-api's shard names it.
+        #   profiles: kinds | estimates | all — every profile of the image (HERMES_PROFILES_DIR, HERMES_PROFILES_SELECT),
+        #     served at /p/<profile> and listed at :8643/v1/profiles: kinds = all but <kind>-estimation (the iterations
+        #     pod), estimates = only those (the estimates pod). sim-api's shards then name no profile (the estimates one:
+        #     estimates: true) and ai.long.kindDefaults turns on kind discovery (CE-16514): a profile merged into
+        #     long-hermes-profiles is a kind after the next profiles tag. Set profile: "" beside it (not null: a null
+        #     under global does not remove the default below). Needs the ctrl-ai-hermes image of sim-api ≥ e66a7f58.
+        instances:
+          sim-ai-hermes-long:
+            profile: extraction
+            dashboard: { enabled: true, host: "" }
+            env: {}
+          sim-ai-hermes-long-est:
+            profile: extraction-estimation
+            dashboard: { enabled: false, host: "" }
+            env:
+              HERMES_EXTRA_TOOLSETS: web
+              HERMES_TODO: "off"
+              HERMES_MAX_TURNS: "20"
+              HERMES_MAX_TOOL_CALLS: "20"
+              HERMES_RUN_TIMEOUT: "300"
+              HERMES_MODEL_BUDGET_USD: "20"
+        # The Hermes dashboard (HERMES_DASHBOARD=on) of the instances with dashboard.enabled: port 9119 on their
+        # Services; with a host, an Ingress on ingressClassName.
+        dashboard:
+          port: 9119
+          ingressClassName: private-nginx
+          annotations:
+            ingress.class: private-nginx # external-dns selects by this annotation
+            nginx.ingress.kubernetes.io/proxy-body-size: 50m
+            nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+            nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+          # tlsSecretName: ""
+          # The NetworkPolicy lets the ingress controller's pods reach 9119: their namespace and pod labels.
+          # namespace "" = from any namespace.
+          ingressFrom:
+            namespace: ingresses
+            podLabels:
+              app.kubernetes.io/instance: private-nginx
+        # Each instance's own policy: ingress from sim-api (8642/8643) and the ingress controller (dashboard);
+        # egress to DNS, LiteLLM, sim-api and the internet (minus VPC / cluster ranges and 169.254.0.0/16).
+        networkPolicy:
+          enabled: true
+          # true: the internet on 80 and 443 (sites, registries, web search); false: 443 only
+          internet: true
+          # the company LiteLLM in the cluster; empty = the console's networkPolicy.litellmNamespace / litellmPort
+          litellmNamespace: ""
+          litellmPort: ""
+          extraIngress: []
+          extraEgress: []
+        persistence:
+          # Required: block storage (EBS, e.g. ebs-gp3), as the console's. Immutable.
+          storageClassName: ""
+          size: 10Gi
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: "2"
+            memory: 4Gi
+        # Placement: when any of these three is set, all three are long's own; when none is, the console's.
+        nodeSelector: {}
+        affinity: {}
+        tolerations: []
     claude_code_api:
       enabled: false
       image:

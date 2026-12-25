@@ -40,6 +40,9 @@ data:
         "write_timeout": "{{ $server.write_timeout | default "30s" }}",
         "idle_timeout": "{{ $server.idle_timeout | default "60s" }}",
         "shutdown_timeout": "{{ $server.shutdown_timeout | default "10s" }}",
+        {{- if include "control.saKeyNextName" . }}
+        "api_secret_next": "${CONTROL_SA_SECRET_KEY_NEXT}",
+        {{- end }}
         "api_secret": "${MF_API_SECRET}"
       },
       "log": {

@@ -1321,6 +1321,104 @@
           ],
           "title": "Postgres mean time per function",
           "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "description": "FilterList sorted by an account balance — dashboard \"top\" sources, actor lists sorted by balance, exports — by the path that answered: ranked (accounts-side ranking filled the page), short (complete short ranking), per_actor (short page fell back to the per-actor join), capped (ranking hit the holder cap → per-actor join). Compare with dashboard/get latency: a per_actor/capped rise at the same time points at the fallback.\n\nUA: Читання актор-фільтра з сортуванням за балансом — топи на дашбордах, списки акторів за балансом, експорт — за шляхом: ranked — ранжування з боку рахунків заповнило сторінку, short — повне коротке ранжування, per_actor — коротка сторінка пішла в запит по кожному актору, capped — ранжування вперлося в ліміт власників. Порівнюйте з затримкою dashboard/get: одночасне зростання per_actor/capped вказує на запасний шлях.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "noValue": "No balance-sorted reads in this range · читань із сортуванням за балансом не було",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green"
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 86
+          },
+          "id": 144,
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "sortBy": "Mean",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "11.6.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "expr": "sum by (path) (increase(simapi_balance_rank_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
+              "legendFormat": "{{path}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Balance-sorted reads by path (dashboard top, lists, exports)",
+          "type": "timeseries"
         }
       ],
       "title": "Postgres",
@@ -6402,12 +6500,145 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "description": "Latency of every Corezoid sync API call of a Corezoid-backed Smart Form (simapi_external_api_duration, method api_corezoid.SyncAPI): mostly page/render's /get, plus page/submit's /send. prod 2026-12-07: p50 1.8 s, p95 3.8 s over 27k calls/day, matching page/render — its time is this wait. Forms whose /get declares no refreshOn re-render on every realtime frame.\n\nUA: Затримка кожного виклику Corezoid sync API смарт-форм на Corezoid (переважно /get для page/render, а також /send для page/submit) і кількість викликів. prod 2026-12-07: p50 1.8 с, p95 3.8 с на 27 тис. викликів за добу, як і page/render — його час і є цим очікуванням. Форми, чий /get не оголошує refreshOn, перерендерюються на кожен realtime-фрейм.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "noValue": "No Corezoid sync API calls in this range · викликів Corezoid sync API не було",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "calls / min"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 138
+      },
+      "id": 145,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.6.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(simapi_external_api_duration_bucket{namespace=\"$namespace\",instance=~\"$instance\",method=\"api_corezoid.SyncAPI\"}[$__rate_interval])))",
+          "legendFormat": "p50 ms",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(simapi_external_api_duration_bucket{namespace=\"$namespace\",instance=~\"$instance\",method=\"api_corezoid.SyncAPI\"}[$__rate_interval])))",
+          "legendFormat": "p95 ms",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "expr": "sum(rate(simapi_external_api_duration_count{namespace=\"$namespace\",instance=~\"$instance\",method=\"api_corezoid.SyncAPI\"}[$__rate_interval])) * 60",
+          "legendFormat": "calls / min",
+          "refId": "C"
+        }
+      ],
+      "title": "Smart Forms: Corezoid sync API latency (p50 / p95) and calls",
+      "type": "timeseries"
+    },
+    {
       "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 138
+        "y": 146
       },
       "id": 112,
       "panels": [
@@ -6472,7 +6703,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 138
+            "y": 146
           },
           "id": 108,
           "options": {
@@ -6571,7 +6802,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 138
+            "y": 146
           },
           "id": 109,
           "options": {
@@ -6630,7 +6861,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 139
+        "y": 147
       },
       "id": 85,
       "panels": [],
@@ -6699,7 +6930,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 140
+        "y": 148
       },
       "id": 86,
       "options": {
@@ -6821,7 +7052,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 140
+        "y": 148
       },
       "id": 87,
       "options": {
@@ -6876,7 +7107,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 148
+        "y": 156
       },
       "id": 88,
       "panels": [],
@@ -6944,7 +7175,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 149
+        "y": 157
       },
       "id": 89,
       "options": {
@@ -7065,7 +7296,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 149
+        "y": 157
       },
       "id": 90,
       "options": {
@@ -7164,7 +7395,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 157
+        "y": 165
       },
       "id": 91,
       "options": {
@@ -7280,7 +7511,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 157
+        "y": 165
       },
       "id": 92,
       "options": {
@@ -7335,7 +7566,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 158
+        "y": 166
       },
       "id": 120,
       "panels": [
@@ -7400,7 +7631,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 158
+            "y": 166
           },
           "id": 121,
           "options": {
@@ -7498,7 +7729,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 158
+            "y": 166
           },
           "id": 122,
           "options": {
@@ -7616,7 +7847,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 166
+            "y": 174
           },
           "id": 123,
           "options": {
@@ -7714,7 +7945,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 166
+            "y": 174
           },
           "id": 124,
           "options": {
@@ -7812,7 +8043,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 174
+            "y": 182
           },
           "id": 125,
           "options": {
@@ -7848,6 +8079,112 @@
           ],
           "title": "Webhook deliveries by action",
           "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "description": "Median and p95 size of the refresh batches the workers handle: requests popped off the queue, and refreshes once the requests about one actor are folded. Each batch costs one pg_actor.StreamMembership query per user who keeps sets, so larger batches mean fewer queries for the same writes.\n\nUA: Медіана і p95 розміру пакетів перерахунку лічильників: запитів із черги і переоцінок після згортання по актору. Кожен пакет — один запит pg_actor.StreamMembership на кожного, хто тримає множини, тож чим більші пакети, тим менше запитів на ті самі записи.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 10,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green"
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 182
+          },
+          "id": 143,
+          "options": {
+            "legend": {
+              "calcs": [
+                "mean",
+                "max"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "sortBy": "Mean",
+              "sortDesc": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "11.6.0",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "expr": "histogram_quantile(0.5, sum by (le, kind) (rate(simapi_stream_unread_refresh_batch_size_bucket{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval])))",
+              "legendFormat": "p50 {{kind}}",
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(simapi_stream_unread_refresh_batch_size_bucket{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval])))",
+              "legendFormat": "p95 {{kind}}",
+              "refId": "B"
+            }
+          ],
+          "title": "Stream counters: refresh batch size",
+          "type": "timeseries"
         }
       ],
       "title": "Stream counters, search & webhook ownership",
@@ -7859,7 +8196,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 159
+        "y": 167
       },
       "id": 133,
       "panels": [
@@ -7871,6 +8208,7 @@
           "description": "Verified operations per second by subject class (user / API user), mode (observe / enforce) and decision.\n\nUA: Скільки автентифікованих операцій на секунду пройшло через anti-spam gate, за класом суб'єкта (людина чи API-користувач), режимом (observe — лише спостерігає, enforce — відмовляє) і рішенням (allow, throttle, temporary_ban, permanent_ban, would_*, error). Сплеск throttle/ban — хтось перевищує ліміт; error — збій Redis чи БД у gate.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "ops"
             },
             "overrides": []
@@ -7879,7 +8217,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 160
+            "y": 168
           },
           "id": 134,
           "options": {
@@ -7919,6 +8257,7 @@
           "description": "Share of enforce-mode operations refused (throttle, temporary or permanent ban, gate error).\n\nUA: Частка операцій у режимі enforce, яким gate відмовив: throttle (короткий сплеск, apiRateLimited), тимчасовий чи постійний бан, помилка gate. У режимі observe панель порожня — відмов немає. Помітна частка без атаки = ліміти apiAbuse.user / apiUser занизькі для звичайного трафіку.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No data — anti-spam off (apiAbuse.mode) or nothing rejected/banned in this range · антиспам вимкнено або відмов/банів не було",
               "unit": "percentunit"
             },
             "overrides": []
@@ -7927,7 +8266,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 160
+            "y": 168
           },
           "id": 135,
           "options": {
@@ -7967,6 +8306,7 @@
           "description": "Durable active bans by subject and kind (temporary / permanent); max across replicas, never sum.\n\nUA: Активні бани з БД (users.api_abuse), за суб'єктом і видом: temporary чи permanent. Кожна репліка оновлює лічильник раз на хвилину, тому max по репліках, не sum. Порожньо при свіжому snapshot = банів немає; при старому snapshot (панель «Oldest replica snapshot age») — невідомо, а не нуль.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "short"
             },
             "overrides": []
@@ -7975,7 +8315,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 169
+            "y": 177
           },
           "id": 136,
           "options": {
@@ -8015,6 +8355,7 @@
           "description": "Committed ban transitions per hour by subject and event (ban, escalate, expire, unban, reset, manual).\n\nUA: Переходи стану банів за годину: новий бан, ескалація рівня (5 хв → 30 хв → 6 год → 24 год → постійний), зняття, скидання, ручні зміни. Кожен перехід — один запис у history; деталі й id людини — у «Ban audit trail» нижче.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No data — anti-spam off (apiAbuse.mode) or nothing rejected/banned in this range · антиспам вимкнено або відмов/банів не було",
               "unit": "short"
             },
             "overrides": []
@@ -8023,7 +8364,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 169
+            "y": 177
           },
           "id": 137,
           "options": {
@@ -8063,6 +8404,7 @@
           "description": "p95 of the whole admission check, cache misses included. Warm path is one Redis call (~0.5 ms locally).\n\nUA: 95-й перцентиль часу перевірки gate на один запит, разом із промахами кешу. Теплий шлях — один атомарний виклик Redis (локально ~0.5 мс). Десятки мілісекунд = повільний Redis чи часті холодні заповнення з Postgres.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "s"
             },
             "overrides": []
@@ -8071,7 +8413,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 178
+            "y": 186
           },
           "id": 138,
           "options": {
@@ -8111,6 +8453,7 @@
           "description": "p99 of the admission check.\n\nUA: 99-й перцентиль часу перевірки gate — хвіст, у якому видно холодні заповнення кешу й затримки Redis.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "s"
             },
             "overrides": []
@@ -8119,7 +8462,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 178
+            "y": 186
           },
           "id": 139,
           "options": {
@@ -8159,6 +8502,7 @@
           "description": "Observe mode: operations that would have been throttled or banned in enforce mode.\n\nUA: У режимі observe: операції, які gate відхилив би в enforce (would_throttle, would_ban). За цією панеллю налаштовують ліміти перед вмиканням enforce: звичайний трафік (батчі сторінок, інтеграції) не має сюди потрапляти.",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "ops"
             },
             "overrides": []
@@ -8167,7 +8511,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 187
+            "y": 195
           },
           "id": 140,
           "options": {
@@ -8207,6 +8551,7 @@
           "description": "Age of the oldest replica's durable ban snapshot, only where the policy is enabled. Stale means unknown, not zero bans.\n\nUA: Скільки секунд тому найстаріша репліка востаннє оновила snapshot активних банів із БД (лише там, де apiAbuse увімкнено). Норма — до ~60 с. Більше кількох хвилин = worker snapshot не працює, і «Active bans» не можна читати як «банів немає». Порожньо — політика вимкнена (mode: off).",
           "fieldConfig": {
             "defaults": {
+              "noValue": "No anti-spam data — apiAbuse.mode is off on this stand · антиспам (apiAbuse.mode) вимкнено",
               "unit": "s"
             },
             "overrides": []
@@ -8215,7 +8560,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 187
+            "y": 195
           },
           "id": 141,
           "options": {
@@ -8253,11 +8598,17 @@
             "uid": "${loki}"
           },
           "description": "Ban transitions from the sim-api log (`api abuse transition`), filtered by the user ID variable above.\n\nUA: Журнал переходів банів із логу sim-api (рядок «api abuse transition»): хто, який рівень, коли, чому. Фільтр — змінна «user ID» угорі (регулярний вираз, за замовчуванням усі). Id людини є лише в лозі, у метриках — ніколи.",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No ban transitions in this range"
+            },
+            "overrides": []
+          },
           "gridPos": {
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 196
+            "y": 204
           },
           "id": 142,
           "options": {
@@ -8268,7 +8619,11 @@
           "pluginVersion": "11.6.0",
           "targets": [
             {
-              "expr": "{namespace=\"$namespace\",container=\"ctrl-sim-api\"} |= \"api abuse transition\" | json | userId =~ \"${userId:raw}\"",
+              "datasource": {
+                "type": "loki",
+                "uid": "${loki}"
+              },
+              "expr": "{namespace=\"$namespace\",container=\"ctrl-sim-api\"} |= \"api abuse transition\" | json | __error__=\"\" | userId =~ \"${userId:raw}\"",
               "queryType": "range",
               "refId": "A"
             }

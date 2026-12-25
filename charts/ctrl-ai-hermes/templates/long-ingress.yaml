@@ -1,0 +1,41 @@
+{{- if include "ctrl-ai-hermes.long.enabled" . }}
+{{- $root := . }}
+{{- $l := .Values.global.control.ctrl_ai_hermes.long }}
+{{- range $name, $i := $l.instances }}
+{{- if include "ctrl-ai-hermes.long.instanceEnabled" (dict "i" $i) }}
+{{- $dash := $i.dashboard | default dict }}
+{{- if and $dash.enabled $dash.host }}
+---
+# The instance's Hermes dashboard (sessions, skills, memories) on the private ingress (VPN); the dashboard asks
+# for HERMES_DASHBOARD_BASIC_AUTH_* from the instance's Secret itself.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{- include "ctrl-ai-hermes.long.labels" (dict "root" $root "name" $name) | nindent 4 }}
+  {{- with $l.dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $l.dashboard.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $l.dashboard.tlsSecretName }}
+  tls:
+    - hosts: [{{ $dash.host | quote }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $dash.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: {{ $name }}, port: { name: dashboard } }
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

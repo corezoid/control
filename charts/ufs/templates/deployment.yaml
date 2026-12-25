@@ -57,6 +57,7 @@ spec:
           env:
             - name: UFS_CONFIG
               value: "/opt/conf/config.yml"
+            {{- include "control.saKeyNextEnv" . | nindent 12 }}
             - name: UFS_API_SECRET
               valueFrom:
                 secretKeyRef:

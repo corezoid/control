@@ -1,0 +1,47 @@
+{{- if include "ctrl-ai-hermes.long.enabled" . }}
+{{- $root := . }}
+{{- $l := .Values.global.control.ctrl_ai_hermes.long }}
+{{- $dashPort := int64 ($l.dashboard.port | default 9119) }}
+{{- range $name, $i := $l.instances }}
+{{- if include "ctrl-ai-hermes.long.instanceEnabled" (dict "i" $i) }}
+{{- $dash := $i.dashboard | default dict }}
+---
+# sim-api's ai.long.shards address this one (:8642 runs, :8643 spend and run credentials)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ctrl-ai-hermes.long.labels" (dict "root" $root "name" $name) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "ctrl-ai-hermes.long.selectorLabels" (dict "name" $name) | nindent 4 }}
+  ports:
+    - { name: api, port: 8642, targetPort: api }
+    - { name: model, port: 8643, targetPort: model }
+    {{- if $dash.enabled }}
+    - { name: dashboard, port: {{ $dashPort }}, targetPort: dashboard }
+    {{- end }}
+---
+# Headless: the StatefulSet's serviceName (<name>-0.<name>-headless.<namespace>.svc)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  labels:
+    app: {{ printf "%s-headless" $name | quote }}
+    {{- include "ctrl-ai-hermes.long.commonLabels" (dict "root" $root) | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "ctrl-ai-hermes.long.selectorLabels" (dict "name" $name) | nindent 4 }}
+  ports:
+    - { name: api, port: 8642, targetPort: api }
+    - { name: model, port: 8643, targetPort: model }
+    {{- if $dash.enabled }}
+    - { name: dashboard, port: {{ $dashPort }}, targetPort: dashboard }
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

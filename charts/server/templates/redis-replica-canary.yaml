@@ -1,0 +1,33 @@
+{{- /*
+CE-16543: a canary for the Redis replica reads. With
+global.control.server.config.redisReplica.canaryReplicas: N the main Deployment keeps reading the
+primary and this Deployment runs N more server pods whose control.yml has redisReplica. They carry
+the server labels plus track: redis-replica-canary, so the Service sends them their share of the
+requests. Both are built from the main configmap.yaml / deployment.yaml, so they never drift.
+Rollout: canaryReplicas: 1 (one pod), then drop canaryReplicas (every pod), or drop redisReplica
+(none).
+*/ -}}
+{{- if include "control.server.redisReplica.canary" . }}
+{{- $name := printf "%s-redis-replica-canary" .Values.appName }}
+{{- $mainConfig := printf "%s-configmap" .Values.appName }}
+{{- $cm := include (print $.Template.BasePath "/configmap.yaml") . | fromYaml }}
+{{- $_ := set $cm.metadata "name" (printf "%s-configmap" $name) }}
+{{- $yml := index $cm.data "control.yml" | trimSuffix "\n" }}
+{{- $_ := set $cm.data "control.yml" (printf "%s\n%s\n" $yml (include "control.server.redisReplica.block" .)) }}
+{{- $track := "redis-replica-canary" }}
+{{- $d := include (print $.Template.BasePath "/deployment.yaml") . | fromYaml }}
+{{- $_ := set $d.metadata "name" (printf "%s-deployment" $name) }}
+{{- $_ := set $d.metadata.labels "track" $track }}
+{{- $_ := set $d.spec "replicas" (int (include "control.server.redisReplica.canary" .)) }}
+{{- $_ := set $d.spec.selector.matchLabels "track" $track }}
+{{- $_ := set $d.spec.template.metadata.labels "track" $track }}
+{{- $_ := set $d.spec.template.metadata.annotations "checksum/config" (toYaml $cm | sha256sum) }}
+{{- range $d.spec.template.spec.volumes }}
+{{- if and .configMap (eq (.configMap.name | toString) $mainConfig) }}
+{{- $_ := set .configMap "name" (printf "%s-configmap" $name) }}
+{{- end }}
+{{- end }}
+{{ toYaml $cm }}
+---
+{{ toYaml $d }}
+{{- end }}

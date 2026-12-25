@@ -201,7 +201,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=\"completed\"}[$__range])) / sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome!~\"cancelled_by_person|refused_budget|refused_rate\"}[$__range]))",
+          "expr": "sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=\"completed\"}[$__range])) / (sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome!~\"cancelled_by_person|refused_budget|refused_rate|refused_too_long\"}[$__range])) > 0)",
           "instant": true,
           "legendFormat": "success",
           "range": false,
@@ -368,7 +368,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "USD the turns of the range cost (the gateway's cost, else the estimate), router calls included.\n\nUA: Скільки коштували ходи за період: фактична вартість зі шлюзу моделі (LiteLLM), а де її немає — оцінка за цінами ai.budget. Виклик класифікатора router-а входить у хід.",
+      "description": "USD the turns of the range cost, as LiteLLM named it when they ended, router calls included.\n\nUA: Скільки коштували ходи за період: сума, яку назвав LiteLLM на кінець ходу. Виклик класифікатора router-а входить у хід. Вартість, дочитана пізніше (aiSettle), тут не врахована.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -659,7 +659,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Turns per interval by outcome (one enum: metrics, turn summary, task.data.outcome.kind).\n\nUA: Ходи за інтервал за результатом. Результати — один enum на весь стек: completed, cancelled_by_person, timeout, abandoned, failed_runtime, failed_model, failed_internal, refused_budget, refused_rate, refused_loop_guard, dialog_busy, session_refused, session_unavailable, reply_close_failed. Той самий enum у логах і в task.data.outcome.kind.",
+      "description": "Turns per interval by outcome (one enum: metrics, turn summary, task.data.outcome.kind).\n\nUA: Ходи за інтервал за результатом. Результати — один enum на весь стек: completed, cancelled_by_person, timeout, abandoned, failed_runtime, failed_model, failed_internal, refused_budget, refused_rate, refused_too_long, refused_loop_guard, dialog_busy, session_refused, session_unavailable, reply_close_failed. Той самий enum у логах і в task.data.outcome.kind.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -853,7 +853,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=\"completed\"}[1h])) / sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome!~\"cancelled_by_person|refused_budget|refused_rate\"}[1h]))",
+          "expr": "sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=\"completed\"}[1h])) / (sum(increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome!~\"cancelled_by_person|refused_budget|refused_rate|refused_too_long\"}[1h])) > 0)",
           "instant": false,
           "legendFormat": "success",
           "range": true,
@@ -2457,7 +2457,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "p50 / p95 / p99 USD of a turn, and the mean.\n\nUA: Вартість одного ходу: p50 / p95 / p99 і середнє. Порівнюй із ai.budget.usdReservedPerRun (резерв на хід).",
+          "description": "p50 / p95 / p99 USD of a turn, and the mean.\n\nUA: Вартість одного ходу: p50 / p95 / p99 і середнє. Суми LiteLLM; вартість, названа пізніше, сюди не входить.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -3798,6 +3798,108 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "description": "Seconds tool calls took in the window, by connector and tool (top 10): where a turn's tool time goes. Divide by Top tools (calls) for a tool's mean.\n\nUA: сумарний час tool-викликів за інструментом (топ-10) — куди йде час інструментів ходу; поділене на кількість викликів (Top tools) — середня тривалість інструмента.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "noValue": "No data: hermes_relay_tool_seconds_total comes with a hermes image built from sim-api after 2026-12-18",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 145
+      },
+      "id": 74,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.6.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "topk(10, sum by (connector, tool) (increase(hermes_relay_tool_seconds_total{namespace=\"$namespace\",job=\"sim-ai-hermes\"}[$__rate_interval])))",
+          "instant": false,
+          "legendFormat": "{{connector}} · {{tool}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Tool time by tool (top 10)",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -3815,7 +3917,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Turns per interval by every outcome except completed.\n\nUA: Усі результати, крім completed, у часі. timeout — ai.runTimeoutSeconds; abandoned — worker помер / run зник; failed_model — 402 шлюзу; failed_runtime — run Hermes упав; dialog_busy — діалог зайнятий понад 60 с; session_unavailable — не відкрилась сесія людини.",
+      "description": "Turns per interval by every outcome except completed.\n\nUA: Усі результати, крім completed, у часі. timeout — ai.runTimeoutSeconds; abandoned — worker помер / run зник; failed_model — модель відмовила (зокрема ключ не прийнято); refused_budget — вичерпано бюджет ключа людини або ключа немає; failed_runtime — run Hermes упав; dialog_busy — діалог зайнятий понад 60 с; session_unavailable — не відкрилась сесія людини.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -3916,7 +4018,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Failed upstream model calls by code, and calls the gateway refused over its budget (402).\n\nUA: Помилки викликів моделі на шлюзі за кодом (429 — LiteLLM/Bedrock throttling, 5xx, timeout, network) і відмови самого шлюзу за стелею стенду (budget = HERMES_MODEL_BUDGET_USD, 402).",
+      "description": "Failed upstream model calls by code, and calls refused because the key's LiteLLM budget is spent (402) or the key is not accepted (401).\n\nUA: Помилки викликів моделі на шлюзі за кодом (429 — LiteLLM/Bedrock throttling, 5xx, timeout, network) і відмови через ключ: budget — бюджет ключа в LiteLLM вичерпано (402), key — ключ не прийнято (401).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -4015,9 +4117,9 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum by (role) (increase(hermes_gateway_model_requests_total{namespace=\"$namespace\",job=\"sim-ai-hermes\",status=\"budget\"}[$__rate_interval])) > 0",
+          "expr": "sum by (role, status) (increase(hermes_gateway_model_requests_total{namespace=\"$namespace\",job=\"sim-ai-hermes\",status=~\"budget|key\"}[$__rate_interval])) > 0",
           "instant": false,
-          "legendFormat": "{{role}} 402 stand budget",
+          "legendFormat": "{{role}} {{status}}",
           "range": true,
           "refId": "B"
         }
@@ -4030,7 +4132,7 @@
         "type": "prometheus",
         "uid": "$datasource"
       },
-      "description": "Prompts refused before queueing (budget by scope, hourly rate) and turns refused by the loop guard or a busy dialog.\n\nUA: Відмови: бюджет workspace / людини і ліміт запитів за годину (до черги), loop guard і зайнятий діалог (після черги).",
+      "description": "Prompts refused before queueing (hourly rate, no model key, a request too long) and turns refused by the loop guard or a busy dialog.\n\nUA: Відмови: ліміт запитів за годину, немає ключа LiteLLM у людини і задовгий запит (до черги), loop guard і зайнятий діалог (після черги).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -4118,7 +4220,7 @@
           "editorMode": "code",
           "expr": "sum by (scope) (increase(simapi_ai_budget_refusals_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
           "instant": false,
-          "legendFormat": "budget {{scope}}",
+          "legendFormat": "{{scope}}",
           "range": true,
           "refId": "A"
         },
@@ -4128,7 +4230,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum by (outcome) (increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=~\"refused_loop_guard|dialog_busy\"}[$__rate_interval]))",
+          "expr": "sum by (outcome) (increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=~\"refused_loop_guard|dialog_busy|refused_too_long\"}[$__rate_interval]))",
           "instant": false,
           "legendFormat": "{{outcome}}",
           "range": true,
@@ -4838,7 +4940,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "USD of model calls per interval by role, from the gateway's ledger.\n\nUA: Вартість викликів моделі за роллю (agent, router, compress) з ledger шлюзу — фактично те, що платить ключ LiteLLM стенду.",
+          "description": "USD of model calls per interval by role, from the gateway's ledger.\n\nUA: Вартість викликів моделі за роллю з ledger шлюзу: суми LiteLLM. Платять ключі людей (дайджести й summary — ключ власника workspace).",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4940,7 +5042,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "USD of AI Console turns per day.\n\nUA: Вартість ходів AI Console за добу (sim-api: факт зі шлюзу або оцінка).",
+          "description": "USD of AI Console turns per day.\n\nUA: Вартість ходів AI Console за добу: суми, які LiteLLM назвав на кінець ходів.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5146,7 +5248,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "USD of turns by where the number comes from: the gateway's ledger or the ai.budget estimate.\n\nUA: Звідки вартість ходів: gateway — фактична сума з ledger шлюзу (LiteLLM), estimate — оцінка за цінами ai.budget (шлюзу немає, він не назвав суму, чи run-и двох діалогів перетнулись у вікні).",
+          "description": "Charges whose cost LiteLLM did not name at once (settled later, or unsettled after 24 h), and what the daily reconciliation with LiteLLM found.\n\nUA: Списання, ціну яких LiteLLM не назвав одразу: settled — дочитано пізніше, unsettled — не названо за 24 год (списання не записано). Звірка доби: underbilled / overbilled — LLM Billing задачі менший / більший за суму LiteLLM, uncompared — добу не звірено. Усе, крім settled, має бути 0. Алерти AiConsoleCostUnsettled, AiConsoleReconcileDifference.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5195,7 +5297,7 @@
                   }
                 ]
               },
-              "unit": "currencyUSD"
+              "unit": "short"
             },
             "overrides": []
           },
@@ -5232,14 +5334,26 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "sum by (source) (increase(simapi_ai_cost_usd_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
+              "expr": "sum by (result) (increase(simapi_ai_settlements_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
               "instant": false,
-              "legendFormat": "{{source}}",
+              "legendFormat": "{{result}}",
               "range": true,
               "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum by (result) (increase(simapi_ai_reconcile_tasks_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
+              "instant": false,
+              "legendFormat": "reconcile {{result}}",
+              "range": true,
+              "refId": "B"
             }
           ],
-          "title": "Cost: gateway fact vs estimate",
+          "title": "Costs settled later and reconciliation",
           "type": "timeseries"
         },
         {
@@ -5247,7 +5361,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "Prompts refused by the budget, by scope. Balances of the AI budget accounts are in Simulator.\n\nUA: Відмови за бюджетом: workspace, user (рахунки AI budget) і rate (maxRunsPerHour). Самі залишки бюджетів — рахунки «AI budget» у тезі «AI usage» в Simulator: Postgres-датасорсу в Grafana немає (рішення 09.11.2026).",
+          "description": "Turns refused because the person's AI budget is spent or they have no key, and prompts over the hourly rate.\n\nUA: Відмови: refused_budget — бюджет ключа людини в LiteLLM вичерпано або ключа немає; refused_rate — ліміт запитів workspace за годину (maxRunsPerHour); no_key — з них без ключа. Самі бюджети й залишки — у LiteLLM.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5333,14 +5447,26 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "sum by (scope) (increase(simapi_ai_budget_refusals_total{namespace=\"$namespace\",instance=~\"$instance\"}[$__rate_interval]))",
+              "expr": "sum by (outcome) (increase(simapi_ai_turns_total{namespace=\"$namespace\",instance=~\"$instance\",outcome=~\"refused_budget|refused_rate\"}[$__rate_interval]))",
               "instant": false,
-              "legendFormat": "{{scope}}",
+              "legendFormat": "{{outcome}}",
               "range": true,
               "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(increase(simapi_ai_budget_refusals_total{namespace=\"$namespace\",instance=~\"$instance\",scope=\"no_key\"}[$__rate_interval]))",
+              "instant": false,
+              "legendFormat": "no_key",
+              "range": true,
+              "refId": "B"
             }
           ],
-          "title": "Budget refusals",
+          "title": "Budget and limit refusals",
           "type": "timeseries"
         },
         {
@@ -5348,7 +5474,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "The gateway ledger's spend against HERMES_MODEL_BUDGET_USD; past the limit every model call gets 402.\n\nUA: Витрати ledger шлюзу стенду проти стелі HERMES_MODEL_BUDGET_USD (весь том, від створення, не місячна). Коли spent досягає limit — кожен виклик моделі отримує 402 і ходи падають як failed_model.",
+          "description": "Model calls paid by the stand's own LiteLLM key, and calls LiteLLM named no price for in its answer, by role.\n\nUA: Виклики, оплачені ключем стенду (без людини: роботи самої платформи, smoke), і виклики, ціни яких LiteLLM у відповіді не назвав (її дочитує aiSettle), за роллю. Ріст stand key у ролі agent — виклики йдуть без ключа людини.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5398,7 +5524,7 @@
                   }
                 ]
               },
-              "unit": "currencyUSD"
+              "unit": "short"
             },
             "overrides": []
           },
@@ -5435,9 +5561,9 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "max(hermes_gateway_budget_spent_usd{namespace=\"$namespace\",job=\"sim-ai-hermes\"})",
+              "expr": "sum by (role) (increase(hermes_gateway_stand_key_calls_total{namespace=\"$namespace\",job=\"sim-ai-hermes\"}[$__rate_interval]))",
               "instant": false,
-              "legendFormat": "spent",
+              "legendFormat": "stand key {{role}}",
               "range": true,
               "refId": "A"
             },
@@ -5447,14 +5573,14 @@
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "max(hermes_gateway_budget_limit_usd{namespace=\"$namespace\",job=\"sim-ai-hermes\"})",
+              "expr": "sum by (role) (increase(hermes_gateway_unpriced_calls_total{namespace=\"$namespace\",job=\"sim-ai-hermes\"}[$__rate_interval]))",
               "instant": false,
-              "legendFormat": "limit",
+              "legendFormat": "unpriced {{role}}",
               "range": true,
               "refId": "B"
             }
           ],
-          "title": "Stand gateway ceiling",
+          "title": "Stand key and unpriced calls",
           "type": "timeseries"
         },
         {
@@ -5462,7 +5588,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "Model calls the gateway sent to LiteLLM without a customer: no SuperAdmin id found for the call, so LiteLLM books them on the stand key alone. Should stay at zero.\n\nUA: Виклики моделі, які шлюз відправив у LiteLLM без customer (не знайшов saId людини) — LiteLLM записує їх лише на ключ стенду, без людини й workspace. Має бути 0; ненуль — оновлення Hermes змінило affinity-ключ (TestHermesScope), образ Hermes старіший за sim-api або smoke без -sa-id. Алерт AiConsoleUnattributedCalls.",
+          "description": "Model calls the gateway sent to LiteLLM without a customer: no SuperAdmin id for the call. Digests and summaries never have one; the other roles should stay at zero.\n\nUA: Виклики моделі, які шлюз відправив у LiteLLM без customer (saId людини). Для digest і summary це норма: вони йдуть ключем власника workspace без людини. Решта ролей має бути 0; ненуль — оновлення Hermes змінило affinity-ключ (TestHermesScope) або smoke без -sa-id. Алерт AiConsoleUnattributedCalls.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5512,7 +5638,7 @@
                 ]
               },
               "unit": "short",
-              "noValue": "0: every LiteLLM call named its person (customer = saId) — or no Hermes metrics here yet"
+              "noValue": "0: no LiteLLM call without a person — or no Hermes metrics here yet"
             },
             "overrides": []
           },
@@ -5560,7 +5686,7 @@
           "type": "timeseries"
         }
       ],
-      "title": "Money and budget",
+      "title": "Money",
       "type": "row"
     },
     {
@@ -6206,7 +6332,7 @@
             "type": "prometheus",
             "uid": "$datasource"
           },
-          "description": "Model calls per interval by role and status (ok, budget, error).\n\nUA: Виклики моделі на шлюзі за роллю й статусом: ok, budget (відмова за стелею стенду, 402), error (помилка upstream).",
+          "description": "Model calls per interval by role and status (ok, budget, key, error).\n\nUA: Виклики моделі на шлюзі за роллю й статусом: ok, budget (бюджет ключа в LiteLLM вичерпано, 402), key (ключ не прийнято, 401), error (помилка upstream).",
           "fieldConfig": {
             "defaults": {
               "color": {
