@@ -84,6 +84,8 @@ spec:
             {{- end }}
             - name: CONTROL_DOMAIN
               value: {{ include "control.Domain" . }}
+            {{- include "control.saKeyNextEnv" . | nindent 12 }}
+            {{- include "control.livekitSecretEnv" . | nindent 12 }}
             {{- if and .Values.global.control.corezoid.apiSecretFromExistingSecret (include "control.existingSecretName" .) }}
             {{- include "control.existingSecretEnv" (list . "COREZOID_API_SECRET" "corezoidApiSecret") | nindent 12 }}
             {{- end }}
@@ -108,6 +110,15 @@ spec:
                 secretKeyRef:
                   name: {{ include "control.existingSecretName" . }}
                   key: {{ include "control.existingSecretKey" (list . "dbPassword") }}
+            {{- end }}
+            {{- with ($server_data.config | default dict).speech }}
+            - name: SPEECH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "global.control.server.config.speech.secret.name" (.secret | default dict).name }}
+                  key: {{ .secret.key | default "LITELLM_API_KEY" }}
+                  # without the Secret the pod starts, only the speech fails
+                  optional: true
             {{- end }}
             {{- include "control.container_envs_redis" . | nindent 12 }}
           ports:

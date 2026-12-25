@@ -1,0 +1,65 @@
+{{- if include "ctrl-ai-hermes.long.enabled" . }}
+{{- $root := . }}
+{{- $h := .Values.global.control.ctrl_ai_hermes }}
+{{- $l := $h.long }}
+{{- $np := $l.networkPolicy | default dict }}
+{{- if $np.enabled }}
+{{- $cnp := $h.networkPolicy | default dict }}
+{{- /* LiteLLM: long's own namespace/port, otherwise the console's */}}
+{{- $egressNp := dict "litellmNamespace" ($np.litellmNamespace | default $cnp.litellmNamespace) "litellmPort" ($np.litellmPort | default $cnp.litellmPort) "extraEgress" $np.extraEgress }}
+{{- $internetPorts := $np.internet | ternary (list 80 443) (list 443) }}
+{{- $internetComment := $np.internet | ternary "the internet (sites, registries, web search and extract, a public LiteLLM), HTTP and TLS" "the internet over TLS: a LiteLLM on a public address, web search and extract APIs" }}
+{{- $dashPort := int64 ($l.dashboard.port | default 9119) }}
+{{- $from := $l.dashboard.ingressFrom | default dict }}
+{{- range $name, $i := $l.instances }}
+{{- if include "ctrl-ai-hermes.long.instanceEnabled" (dict "i" $i) }}
+{{- $dash := $i.dashboard | default dict }}
+---
+# A long Hermes runs tools under the task owner's token and holds the LiteLLM key: only sim-api talks to it
+# (and the private ingress to its dashboard); it talks to sim-api, DNS, the company LiteLLM and the internet —
+# not to the VPC, other cluster services or the node's metadata (169.254.0.0/16).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ctrl-ai-hermes.long.labels" (dict "root" $root "name" $name) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ctrl-ai-hermes.long.selectorLabels" (dict "name" $name) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # sim-api: iterations (8642), spend and run credentials (8643)
+    - from:
+        - podSelector:
+            matchLabels: { tier: ctrl-sim-api }
+      ports:
+        - { port: 8642, protocol: TCP }
+        - { port: 8643, protocol: TCP }
+    {{- if $dash.enabled }}
+    # the dashboard, through the ingress controller of dashboard.ingressClassName
+    - from:
+        {{- if $from.namespace }}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $from.namespace }} }
+          {{- with $from.podLabels }}
+          podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+          {{- end }}
+        {{- else }}
+        # dashboard.ingressFrom.namespace is empty: any namespace (the dashboard asks for its basic auth)
+        - namespaceSelector: {}
+        {{- end }}
+      ports:
+        - { port: {{ $dashPort }}, protocol: TCP }
+    {{- end }}
+    {{- with $np.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:{{ include "ctrl-ai-hermes.egress" (dict "np" $egressNp "simApiPort" $h.simApiPort "internetPorts" $internetPorts "internetComment" $internetComment) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

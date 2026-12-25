@@ -69,17 +69,27 @@ spec:
               value: {{ include "control.token" . }}
               {{- end }}
 
+            # CE-16542: control (pong) papi inside the cluster, not through the public domain (NAT → ALB →
+            # WAF → ingress). nginx sends /papi to server-service as it is, so the path is the same.
+            # control_tasks.controlHost (+ controlProtocol) points it elsewhere, e.g. the public domain.
+            {{- $controlHost := printf "server-service:%v" ($control_data.serverPort | default 9000) }}
+            {{- $controlProtocol := "http" }}
+            {{- if $control_tasks_data.controlHost }}
+            {{- $controlHost = $control_tasks_data.controlHost }}
+            {{- $controlProtocol = $control_tasks_data.controlProtocol | default ($control_data.protocol | default "https") }}
+            {{- end }}
             - name: CONTROL_HOST
-              value: {{ include "control.Domain" . | quote }}
+              value: {{ $controlHost | quote }}
 
             - name: CONTROL_PROTOCOL
-              value: {{ $control_data.protocol | default "https" | quote }}
+              value: {{ $controlProtocol | quote }}
 
             - name: CONTROL_INSECURE_SKIP_VERIFY
               value: "{{ $control_data.insecure_skip_verify | default false }}"
 
             - name: CONFIG_SA_URL
               value: "https://{{ $control_data.auth.domain }}"
+            {{- include "control.saKeyNextEnv" . | nindent 12 }}
             - name: CONFIG_SA_SECRETKEY
               valueFrom:
                 secretKeyRef:

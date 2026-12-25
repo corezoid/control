@@ -4,6 +4,21 @@
 {{- $frontendPort := .Values.global.control.frontendPort -}}
 {{- $realtimePort := ( include "control.realtime.app_port" . ) -}}
 {{- $widgetPort := .Values.global.control.widgetPort -}}
+{{- /* The pathType of /api/2.0 and the download paths. The AWS Load Balancer Controller needs Prefix (its
+     ImplementationSpecific without '*' is an exact match, 07ca4cc); ingress-nginx with strict path validation
+     (default since 1.12) refuses a path with '.' under Prefix and needs ImplementationSpecific (a prefix there).
+     So: Prefix when the Ingress is served by an ALB (class or annotations), ImplementationSpecific otherwise;
+     global.control.ingress.apiPathType overrides. */}}
+{{- $ingressValues := .Values.global.control.ingress | default dict }}
+{{- $ingressAnnotations := $ingressValues.annotations | default dict }}
+{{- $ingressClass := $ingressValues.className | default (index $ingressAnnotations "kubernetes.io/ingress.class") | default "" | toString }}
+{{- $isAlb := and (regexMatch "(^|[-_.])alb($|[-_.])" $ingressClass) (not (contains "nginx" $ingressClass)) }}
+{{- if not $ingressClass }}
+  {{- range $k, $_ := $ingressAnnotations }}
+    {{- if hasPrefix "alb.ingress.kubernetes.io/" $k }}{{- $isAlb = true }}{{- end }}
+  {{- end }}
+{{- end }}
+{{- $apiPathType := $ingressValues.apiPathType | default (ternary "Prefix" "ImplementationSpecific" $isAlb) }}
 {{- $ctrlSimApiPort := .Values.global.control.ctrlSimApiPort -}}
 {{- if and .Values.global.control.ingress.className (not (semverCompare ">=1.18-0" .Capabilities.KubeVersion.GitVersion)) }}
   {{- if not (hasKey .Values.ingress.annotations "kubernetes.io/ingress.class") }}
@@ -43,7 +58,7 @@ spec:
         - {{ .Values.global.control.sim_vector_diskann.vectorizerDomain }}
       secretName: tls-sim-vector-diskann
     {{- end }}
-    {{- if and (hasKey .Values.global.control "simTei") (hasKey .Values.global.control.simTei "enabled") .Values.global.control.simTei.enabled (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain }}
+    {{- if and (hasKey .Values.global.control "simTei") (hasKey .Values.global.control.simTei "enabled") .Values.global.control.simTei.enabled (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain (not .Values.global.control.simTei.allowSourceRange) }}
     - hosts:
         - {{ .Values.global.control.simTei.teiDomain }}
       secretName: tls-sim-tei
@@ -93,15 +108,19 @@ spec:
                   number: {{ include "server.port" . }}
           {{- if and (hasKey .Values.global.control "ctrl_sim_api") (hasKey .Values.global.control.ctrl_sim_api "enabled") .Values.global.control.ctrl_sim_api.enabled }}
           - path: "/api/2.0"
-            pathType: ImplementationSpecific
+            pathType: {{ $apiPathType }}
             backend:
               service:
                 name: ctrl-sim-api-service
                 port:
                   number: {{ $ctrlSimApiPort }}
           {{- end }}
+          {{- /* Downloads through the frontend's nginx, which reads a public files bucket anonymously.
+               global.control.ingress.downloadsViaFrontend: false sends them to the server instead
+               (private bucket, read with the server's credentials, e.g. IRSA). Default true. */}}
+          {{- if ne (toString ((.Values.global.control.ingress | default dict).downloadsViaFrontend)) "false" }}
           - path: "/api/1.0/download"
-            pathType: ImplementationSpecific
+            pathType: {{ $apiPathType }}
             backend:
               service:
                 name: frontend-service
@@ -109,7 +128,7 @@ spec:
                   number: {{ $frontendPort }}
           {{- if hasKey .Values.global.control "livekit" }}
           - path: "/api/1.0/sip/download"
-            pathType: ImplementationSpecific
+            pathType: {{ $apiPathType }}
             backend:
               service:
                 name: frontend-service
@@ -117,7 +136,7 @@ spec:
                   number: {{ $frontendPort }}
           {{- end }}
           - path: "/papi/1.0/download"
-            pathType: ImplementationSpecific
+            pathType: {{ $apiPathType }}
             backend:
               service:
                 name: frontend-service
@@ -125,12 +144,13 @@ spec:
                   number: {{ $frontendPort }}
           {{- if hasKey .Values.global.control "livekit" }}
           - path: "/papi/1.0/sip/download"
-            pathType: ImplementationSpecific
+            pathType: {{ $apiPathType }}
             backend:
               service:
                 name: frontend-service
                 port:
                   number: {{ $frontendPort }}
+          {{- end }}
           {{- end }}
     - host: {{ include "control.WidgetDomain" . }}
       http:
@@ -158,10 +178,13 @@ spec:
     - host: {{ .Values.global.control.sim_vector.vectorizerDomain }}
       http:
         paths:
-          - path: /
-            pathType: Prefix
+          {{- /* CE-16456 (S8): publicPaths limits the public ingress to exact paths,
+                 e.g. /api/1.0/embeddings/callback. Default: the whole service. */}}
+          {{- range (.Values.global.control.sim_vector.publicPaths | default (list "/")) }}
+          - path: {{ . }}
+            pathType: {{ if eq . "/" }}Prefix{{ else }}Exact{{ end }}
             backend:
-              {{- if semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion }}
+              {{- if semverCompare ">=1.19-0" $.Capabilities.KubeVersion.GitVersion }}
               service:
                 name: sim-vector-service
                 port:
@@ -170,6 +193,7 @@ spec:
               serviceName: sim-vector-service
               servicePort: 8000
               {{- end }}
+          {{- end }}
 {{- end }}
 {{- if and (hasKey .Values.global.control "sim_vector_diskann") (hasKey .Values.global.control.sim_vector_diskann "enabled") .Values.global.control.sim_vector_diskann.enabled (hasKey .Values.global.control.sim_vector_diskann "vectorizerDomain") .Values.global.control.sim_vector_diskann.vectorizerDomain }}
     - host: {{ .Values.global.control.sim_vector_diskann.vectorizerDomain }}
@@ -189,7 +213,7 @@ spec:
               {{- end }}
 {{- end }}
 {{- end -}}
-{{- if and (hasKey .Values.global.control "simTei") (hasKey .Values.global.control.simTei "enabled") .Values.global.control.simTei.enabled (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain }}
+{{- if and (hasKey .Values.global.control "simTei") (hasKey .Values.global.control.simTei "enabled") .Values.global.control.simTei.enabled (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain (not .Values.global.control.simTei.allowSourceRange) }}
     - host: {{ .Values.global.control.simTei.teiDomain }}
       http:
         paths:

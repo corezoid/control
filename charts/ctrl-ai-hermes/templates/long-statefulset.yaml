@@ -1,0 +1,192 @@
+{{- if include "ctrl-ai-hermes.long.enabled" . }}
+{{- $root := . }}
+{{- $global_data := .Values.global }}
+{{- $control_data := $global_data.control }}
+{{- $h := $control_data.ctrl_ai_hermes }}
+{{- $l := $h.long }}
+{{- $profilesTag := include "ctrl-ai-hermes.long.profilesTag" . }}
+{{- $profilesImage := include "ctrl-ai-hermes.long.profilesImage" . }}
+{{- $_ := required "global.control.ctrl_ai_hermes.long.persistence.storageClassName: a block storage class (EBS, e.g. ebs-gp3), never EFS/NFS; immutable" $l.persistence.storageClassName }}
+{{- $dashPort := int64 ($l.dashboard.port | default 9119) }}
+{{- /* placement: long's own when any is set, otherwise the console's (its own or global.control's) */}}
+{{- $placement := $control_data }}
+{{- if or $h.nodeSelector $h.affinity $h.tolerations }}{{ $placement = $h }}{{ end }}
+{{- if or $l.nodeSelector $l.affinity $l.tolerations }}{{ $placement = $l }}{{ end }}
+{{- /* the chart sets these itself */}}
+{{- $skip := list "HERMES_SIM_API_UPSTREAM" "HERMES_PROFILE" "HERMES_PROFILE_DIR" "HERMES_PROFILES_DIR" "HERMES_PROFILES_SELECT" "HERMES_DASHBOARD" "HERMES_DASHBOARD_PORT" }}
+{{- range $name, $i := $l.instances }}
+{{- if include "ctrl-ai-hermes.long.instanceEnabled" (dict "i" $i) }}
+{{- if gt (len $name) 52 }}{{ fail (printf "global.control.ctrl_ai_hermes.long.instances.%s: a StatefulSet name is at most 52 characters" $name) }}{{ end }}
+{{- /* one profile (profile: <directory>) or every profile of the image (profiles: kinds | estimates | all), CE-16514 */}}
+{{- $profile := toString ($i.profile | default "") }}
+{{- $select := toString ($i.profiles | default "") }}
+{{- if and $profile $select }}{{ fail (printf "global.control.ctrl_ai_hermes.long.instances.%s: profile (%s) and profiles (%s) exclude each other — a pod serves one profile or every profile of the image; set profile: \"\" to drop the chart's default (null does not remove a global's default)" $name $profile $select) }}{{ end }}
+{{- if not (or $profile $select) }}{{ fail (printf "global.control.ctrl_ai_hermes.long.instances.%s: profile (one long-hermes-profiles directory, e.g. extraction) or profiles (kinds | estimates | all: every profile of the image)" $name) }}{{ end }}
+{{- $profilesDir := ternary "/opt/long-profiles" "/opt/long-profile" (ne $select "") }}
+{{- if and $select (not (has $select (list "kinds" "estimates" "all"))) }}{{ fail (printf "global.control.ctrl_ai_hermes.long.instances.%s.profiles: kinds (every profile but <kind>-estimation), estimates (only <kind>-estimation) or all, not %q" $name $select) }}{{ end }}
+{{- $dash := $i.dashboard | default dict }}
+{{- /* long.env, then the instance's env over it: a key the instance sets wins, "" there removes it */}}
+{{- $env := dict }}
+{{- range $k, $v := ($l.env | default dict) }}{{ $_ := set $env $k $v }}{{ end }}
+{{- range $k, $v := ($i.env | default dict) }}{{ $_ := set $env $k $v }}{{ end }}
+{{- $_ := required (printf "global.control.ctrl_ai_hermes.long.env.HERMES_MODEL_UPSTREAM_URL (or instances.%s.env): the model endpoint (the company LiteLLM)" $name) $env.HERMES_MODEL_UPSTREAM_URL }}
+{{- $_ := required (printf "global.control.ctrl_ai_hermes.long.env.HERMES_MODEL (or instances.%s.env): the model as LiteLLM names it" $name) $env.HERMES_MODEL }}
+{{- $annotations := merge (dict "ctrl-ai-hermes/profiles-tag" $profilesTag) (deepCopy ($l.podAnnotations | default dict)) }}
+---
+{{- if $select }}
+# AI long task Hermes (CE-16314, sim-api ai.long): the AI Console's image with every long-hermes-profiles
+# profile of the profiles image (long.profiles.tag), HERMES_PROFILES_SELECT={{ $select }} — one gateway serves each
+# at /p/<profile> and lists them at :8643/v1/profiles, where sim-api discovers the kinds (CE-16514, ai.long.kindDefaults;
+# sim-api's shard for this pod names no profile{{ if eq $select "estimates" }} and has estimates: true{{ end }}). A profile merged into
+# long-hermes-profiles is served after the next profiles tag, no values change. Driven only by ctrl-sim-api; sim-api's ai.long.shards point here
+{{- else }}
+# AI long task Hermes (CE-16314, sim-api ai.long): the AI Console's image with one long-hermes-profiles
+# profile ({{ $profile }}) — its SOUL, skills, memories and kind.yaml, copied from the profiles image
+# (long.profiles.tag) by the init container. Driven only by ctrl-sim-api; sim-api's ai.long.shards point here
+{{- end }}
+# (http://{{ $name }}.<namespace>.svc.cluster.local:8642). One gateway per state volume (block storage).
+# Protocol: sim-api docs/ai-long-tasks-protocol.md.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ctrl-ai-hermes.long.labels" (dict "root" $root "name" $name) | nindent 4 }}
+spec:
+  serviceName: {{ $name }}-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ctrl-ai-hermes.long.selectorLabels" (dict "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ctrl-ai-hermes.long.labels" (dict "root" $root "name" $name) | nindent 8 }}
+      annotations:
+        # a new profiles tag rolls the pod
+        {{- toYaml $annotations | nindent 8 }}
+    spec:
+      # an iteration of a long task runs up to HERMES_RUN_TIMEOUT; sim-api resumes the task after a restart
+      terminationGracePeriodSeconds: {{ hasKey $l "terminationGracePeriodSeconds" | ternary $l.terminationGracePeriodSeconds 60 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $h.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "ctrl-ai-hermes.podScheduling" (dict "pullSecrets" $global_data.imagePullSecrets "placement" $placement) }}
+      initContainers:
+        # the {{ $select | empty | ternary "profile" "profiles" }} from the profiles image (/profiles/<profile>/…) into the volume the gateway reads
+        - name: profiles
+          image: {{ $profilesImage | quote }}
+          imagePullPolicy: {{ $l.profiles.pullPolicy | default "IfNotPresent" }}
+          {{- with $h.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command: [sh, -c]
+          args:
+            {{- if $select }}
+            # every profile: the gateway serves each directory with a SOUL.md that HERMES_PROFILES_SELECT admits
+            - |
+              set -eu
+              if [ -z "$(ls -A /profiles 2>/dev/null)" ]; then
+                echo "the profiles image has no /profiles/" >&2
+                exit 1
+              fi
+              cp -R /profiles/. /opt/long-profiles/
+              echo "profiles copied: $(ls /opt/long-profiles | tr '\n' ' ')"
+            {{- else }}
+            - |
+              set -eu
+              src="/profiles/${HERMES_PROFILE}"
+              if [ ! -d "$src" ]; then
+                echo "profile ${HERMES_PROFILE} is not in the profiles image; it has: $(ls /profiles 2>/dev/null | tr '\n' ' ')" >&2
+                exit 1
+              fi
+              cp -R "$src/." /opt/long-profile/
+              echo "profile ${HERMES_PROFILE} copied"
+          env:
+            - { name: HERMES_PROFILE, value: {{ $profile | quote }} }
+            {{- end }}
+          {{- with $l.profiles.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - { name: profile, mountPath: {{ $profilesDir }} }
+      containers:
+        - name: hermes
+          image: {{ include "ctrl-ai-hermes.imageUrlFor" (dict "root" $root "tag" (toString ($l.tag | default "")) "repotype" ($l.repotype | default "")) | quote }}
+          imagePullPolicy: {{ $h.pullPolicy | default "IfNotPresent" }}
+          {{- with $h.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - { name: api, containerPort: 8642 }
+            - { name: model, containerPort: 8643 }
+            {{- if $dash.enabled }}
+            - { name: dashboard, containerPort: {{ $dashPort }} }
+            {{- end }}
+          envFrom:
+            # LITELLM_API_KEY, HERMES_API_KEY, HERMES_CREDENTIAL_KEY; optional: TAVILY_API_KEY, EXA_API_KEY,
+            # FIRECRAWL_API_KEY (web search / extract), HERMES_DASHBOARD_BASIC_AUTH_{USERNAME,PASSWORD,SECRET}
+            - secretRef: { name: {{ $l.secret.name | quote }} }
+          env:
+            # the simulator-ai MCP calls http://127.0.0.1:9100 (loopback only); serve forwards it to sim-api
+            - name: HERMES_SIM_API_UPSTREAM
+              value: {{ printf "ctrl-sim-api-service:%d" (int64 $h.simApiPort) | quote }}
+            {{- if $select }}
+            # every profile of the image, multiplexed at /p/<profile> (sim-api cmd/ai-hermes-local profiles.go)
+            - name: HERMES_PROFILES_DIR
+              value: /opt/long-profiles
+            - name: HERMES_PROFILES_SELECT
+              value: {{ $select | quote }}
+            {{- else }}
+            - name: HERMES_PROFILE
+              value: {{ $profile | quote }}
+            - name: HERMES_PROFILE_DIR
+              value: /opt/long-profile
+            {{- end }}
+            {{- if $dash.enabled }}
+            - name: HERMES_DASHBOARD
+              value: "on"
+            - name: HERMES_DASHBOARD_PORT
+              value: {{ $dashPort | quote }}
+            {{- end }}
+            {{- with include "ctrl-ai-hermes.envItems" (dict "env" $env "skip" $skip) | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /health, port: api }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health, port: api }
+            initialDelaySeconds: 120
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml ($i.resources | default $l.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: state, mountPath: /data, subPath: data }
+            - { name: state, mountPath: /hermes-home, subPath: home }
+            - { name: runs, mountPath: /data/runs }
+            - { name: profile, mountPath: {{ $profilesDir }}, readOnly: true }
+      volumes:
+        # the run credential (the task owner's token, for one iteration): never on disk
+        - name: runs
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+        - name: profile
+          emptyDir: { sizeLimit: 256Mi }
+  # immutable after creation: changing it means deleting the StatefulSet and its PVC
+  volumeClaimTemplates:
+    - metadata: { name: state }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $l.persistence.storageClassName | quote }}
+        resources: { requests: { storage: {{ $l.persistence.size | default "10Gi" | quote }} } }
+{{- end }}
+{{- end }}
+{{- end }}

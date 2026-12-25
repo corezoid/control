@@ -49,7 +49,10 @@ spec:
               value: "{{ $sim_vector_diskann_data.allowSearch }}"
             {{- if hasKey .Values.global.control "simTei" }}
             - name: EMBEDDING_DENSE_URL
-              {{- if and (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain }}
+              {{- /* simTei.internal: call TEI inside the cluster even when teiDomain publishes it for other clusters */}}
+              {{- if .Values.global.control.simTei.internal }}
+              value: "http://sim-tei-service:80"
+              {{- else if and (hasKey .Values.global.control.simTei "teiDomain") .Values.global.control.simTei.teiDomain }}
               value: "https://{{ .Values.global.control.simTei.teiDomain }}"
               {{- else }}
               value: "http://sim-tei-service:80"

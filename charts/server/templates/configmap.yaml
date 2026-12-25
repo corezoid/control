@@ -21,7 +21,12 @@ data:
     graphInstallerUrl: https://{{ .Values.global.control.graphInstallerDomain }}
     {{- end }}
     {{- if and (hasKey .Values.global.control "server") (hasKey .Values.global.control.server "config") (hasKey .Values.global.control.server.config "vectorizerDomain") .Values.global.control.server.config.vectorizerDomain (hasKey .Values.global.control "sim_vector") (hasKey .Values.global.control.sim_vector "enabled") .Values.global.control.sim_vector.enabled }}
+    {{- /* CE-16456 (S8): vectorizerUrl overrides the public domain, e.g. http://sim-vector-service:8000 */}}
+    {{- if .Values.global.control.server.config.vectorizerUrl }}
+    vectorizerUrl: {{ .Values.global.control.server.config.vectorizerUrl }}
+    {{- else }}
     vectorizerUrl: https://{{ .Values.global.control.server.config.vectorizerDomain }}
+    {{- end }}
     {{- end }}
     {{- if .Values.global.control.accountsTreeNocache }}
     accountsTree:
@@ -33,10 +38,13 @@ data:
     simulatorCloudUrl: {{ .Values.global.control.simulatorCloudUrl }}
     {{- end }}
     {{- if .Values.global.control.imageProxy }}
-    imageProxy: # SSRF guard for /api/1.0/image and /api/1.0/proxy (CE-15693)
+    imageProxy: # address check for /api/1.0/image and /api/1.0/proxy (CE-15693)
       enabled: {{ ternary .Values.global.control.imageProxy.enabled true (hasKey .Values.global.control.imageProxy "enabled") }}
       {{- if hasKey .Values.global.control.imageProxy "allowSelfHosts" }}
       allowSelfHosts: {{ .Values.global.control.imageProxy.allowSelfHosts }}
+      {{- end }}
+      {{- if hasKey .Values.global.control.imageProxy "allowlistOnly" }}
+      allowlistOnly: {{ .Values.global.control.imageProxy.allowlistOnly }}
       {{- end }}
       {{- if .Values.global.control.imageProxy.allowedHosts }}
       allowedHosts:
@@ -56,6 +64,9 @@ data:
       disablePublicApiCheck: {{ .Values.global.control.auth.disablePublicApiCheck }}
       name: {{ .Values.global.control.auth.name }}
       saSecretKey: {{ if include "control.existingSecretName" . }}${CONTROL_SA_SECRET_KEY}{{ else }}{{ .Values.global.control.auth.key }}{{ end }}
+      {{- if include "control.saKeyNextName" . }}
+      saSecretKeyNext: ${CONTROL_SA_SECRET_KEY_NEXT}
+      {{- end }}
       url: https://{{ .Values.global.control.auth.domain }}
       userOnlineTTL: {{ .Values.global.control.auth.userOnlineTTL | default "-1" }} # how long the user is considered online if -1, the functionality is disabled
 
@@ -132,7 +143,7 @@ data:
       {{- end }}
       {{- include "control.server.redis.pool" . | nindent 6 }}
     {{- end }}
-    {{- if and (hasKey .Values.global.redis "cluster") (.Values.global.redis.cluster.enable) }}
+    {{- if include "control.redisPubSubOnCluster" . }}
     redisPubSubCluster: # Redis Cluster PubSub settings
       nodes:
       {{- range .Values.global.redis.cluster.nodes }}
@@ -149,13 +160,16 @@ data:
     redisPubSub: # Redis PubSub settings for Real-Time
       host: ${REDIS_PUBSUB_HOST}
       port: ${REDIS_PUBSUB_PORT}
-      {{- if or .Values.global.redis.secret.data.password (include "control.redisExistingSecret" .) }}
-      password: ${REDIS_PASSWORD}
+      {{- with include "control.redisPubSubPassword" . }}
+      password: {{ . }}
       {{- end }}
       {{- if .Values.global.control.redisDb }}
       db: ${REDIS_DATABASE}
       {{- end }}
       {{- include "control.server.redisPubSub.pool" . | nindent 6 }}
+    {{- end }}
+    {{- if and (include "control.server.redisReplica.on" .) (not (include "control.server.redisReplica.canary" .)) }}
+    {{- include "control.server.redisReplica.block" . | nindent 4 }}
     {{- end }}
     {{- if and (hasKey $control_server_config "kafka") (hasKey $control_server_config.kafka "broadcast") }}
     kafka: # Kafka broadcast settings
@@ -245,11 +259,19 @@ data:
       apiSecret: {{ .Values.global.control.corezoid.apiSecret }}
       {{- end }}
     {{- with .Values.global.control.livekit }}
+    {{- $lk := omit . "apiFromExistingSecret" }}
+    {{- if include "control.livekitFromSecret" $ }}
+    {{- $lk = merge (dict "apiKey" "${LIVEKIT_API_KEY}" "apiSecret" "${LIVEKIT_API_SECRET}") $lk }}
+    {{- end }}
     livekit:
-      {{- toYaml . | nindent 6 }}
+      {{- toYaml $lk | nindent 6 }}
     {{- end }}
     {{- with .Values.global.control.systemAccounts }}
     systemAccounts:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.global.control.transactionsTextSearch }}
+    transactionsTextSearch:
       {{- toYaml . | nindent 6 }}
     {{- end }}
     {{- with .Values.global.control.counters }}
@@ -384,6 +406,14 @@ data:
     elevenlabs:
       apiKey: {{ .apiKey }}
       voice: {{ .voice }}
+    {{- end }}
+    {{- with $control_server_config.speech }}
+    speech:
+      url: {{ required "global.control.server.config.speech.url" .url | quote }}
+      # from the Secret speech.secret.name, put into the environment of the pod
+      apiKey: "${SPEECH_API_KEY}"
+      model: {{ required "global.control.server.config.speech.model" .model | quote }}
+      voice: {{ .voice | default "alloy" | quote }}
     {{- end }}
     {{- if and (hasKey $control_server_config "aiAgent") $control_server_config.aiAgent.enabled }}
     aiAgent:

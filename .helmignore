@@ -23,3 +23,6 @@
 .vscode/
 
 charts/aws-efs-csi-driver
+
+AGENTS.md
+CLAUDE.md

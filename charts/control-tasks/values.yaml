@@ -5,6 +5,8 @@ image:
 
 appReadinessHttpPort: 9000
 appReadinessHttpPath: "/ready"
+# CE-16413: control-tasks images with /live (no dependency check) can set "/live", so a Redis restart
+# does not restart the pods; older images answer 404 on /live — keep "/ready" for them.
 appLivenessHttpPath: "/ready"
 configPath: "/ebsmnt/conf"
 configName: "config.yml"

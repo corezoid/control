@@ -1,6 +1,6 @@
 {{- if and (include "ctrl-ai-hermes.enabled" .) .Values.global.serviceMonitor.enabled }}
 {{- $name := include "ctrl-ai-hermes.name" . }}
-# The gateway's metrics (hermes_gateway_*, hermes_relay_*: model calls, tools, the stand budget) for the
+# The gateway's metrics (hermes_gateway_*, hermes_relay_*: model calls, tools, calls on the stand's key) for the
 # AI Console dashboard. GET :8643/metrics needs no key and holds counters only — no session, key or workspace.
 apiVersion: {{ include "common.ServiceMonitor.apiVersion" . }}
 kind: ServiceMonitor

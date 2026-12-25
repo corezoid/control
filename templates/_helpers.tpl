@@ -95,7 +95,7 @@ nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,Keep-Alive,User-Agent,X-Req
 
 {{- define "control.nginx.add_header.cors" -}}
 # CORS headers
-add_header Content-Security-Policy "default-src 'self' blob: 'unsafe-inline' 'unsafe-eval' data: {{- range .Values.global.control.content_security_policy.urls }} {{.}}{{- end }} https://unpkg.com wss://{{- include "control.Domain" . }} https://{{ .Values.global.control.auth.domain }} https://*.control.events https://{{- include "control.Domain" . }} https://simulator.company https://www.google-analytics.com https://fonts.gstatic.com https://www.googletagmanager.com https://*.googleapis.com *.google.com https://*.gstatic.com https://*.corezoid.com https://*.on.aws https://*.ngrok-free.app https://frames.a-bank.com.ua https://www.youtube.com wss://global.vss.twilio.com wss://*.twilio.com wss://sdkgw.us1.twilio.com wss://*.onfido.com https://*.onfido.com https://*.sentry.io https://*.sardine.ai https://*.linkedin.com https://www.facebook.com https://*.doubleclick.net https://cdn.linkedin.oribi.io https://snap.licdn.com https://*.my.connect.aws https://connect.facebook.net https://*.hotjar.com https://*.{{ .Values.global.domain }} wss://*.{{ .Values.global.domain }}{{ if .Values.global.control.apiOld -}}{{- if .Values.global.control.apiOld.enabled }} https://*.{{ .Values.global.control.apiOld.mainDomain }} https://{{ .Values.global.control.apiOld.mainDomain }}{{- end -}}{{- end -}};" always;
+add_header Content-Security-Policy "default-src 'self' blob: 'unsafe-inline' 'unsafe-eval' data: {{- range .Values.global.control.content_security_policy.urls }} {{.}}{{- end }} https://unpkg.com wss://{{- include "control.Domain" . }} https://{{ .Values.global.control.auth.domain }} https://*.control.events https://{{- include "control.Domain" . }} https://simulator.company https://www.google-analytics.com https://fonts.gstatic.com https://www.googletagmanager.com https://*.googleapis.com *.google.com https://*.gstatic.com https://*.corezoid.com https://*.on.aws https://frames.a-bank.com.ua https://www.youtube.com wss://global.vss.twilio.com wss://*.twilio.com wss://sdkgw.us1.twilio.com wss://*.onfido.com https://*.onfido.com https://*.sentry.io https://*.sardine.ai https://*.linkedin.com https://www.facebook.com https://*.doubleclick.net https://cdn.linkedin.oribi.io https://snap.licdn.com https://*.my.connect.aws https://connect.facebook.net https://*.hotjar.com https://*.{{ .Values.global.domain }} wss://*.{{ .Values.global.domain }}{{ if .Values.global.control.apiOld -}}{{- if .Values.global.control.apiOld.enabled }} https://*.{{ .Values.global.control.apiOld.mainDomain }} https://{{ .Values.global.control.apiOld.mainDomain }}{{- end -}}{{- end -}};" always;
 {{- end }}
 
 {{- define "control.nginx.add_header" -}}
@@ -435,8 +435,10 @@ Usage, as the last line of a container at indent N:
 {{/*
 control.pdb (dict "ctx" . "data" <component values> "labels" <selector labels>)
 -- MARKETPLACE CH-03. Optional PodDisruptionBudget for one component, rendered
-only when <component>.pdb.enabled is true (default false). maxUnavailable, when
-set, wins over minAvailable (default 1). The selector is the component
+only when <component>.pdb.enabled is true. maxUnavailable, when set, wins over
+minAvailable; with neither key it is maxUnavailable 1, which a one-replica install
+can still drain. On k8s 1.27+ unhealthy pods may always be evicted, so replicas that
+all crash-loop do not hang a node drain. The selector is the component
 Deployment's own matchLabels.
 */}}
 {{- define "control.pdb" -}}
@@ -452,12 +454,37 @@ metadata:
 spec:
   {{- if hasKey $pdb "maxUnavailable" }}
   maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else if hasKey $pdb "minAvailable" }}
+  minAvailable: {{ $pdb.minAvailable }}
   {{- else }}
-  minAvailable: {{ $pdb.minAvailable | default 1 }}
+  maxUnavailable: 1
+  {{- end }}
+  {{- if semverCompare ">=1.27-0" $ctx.Capabilities.KubeVersion.Version }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
   {{- end }}
   selector:
     matchLabels:
 {{- .labels | nindent 6 }}
+{{- end }}
+{{- end -}}
+
+{{/*
+control.topologySpread (dict "enabled" <bool> "labels" <pod labels>)
+Soft spread of a component's pods over nodes (whenUnsatisfiable: ScheduleAnyway, so a
+one-node cluster still schedules). Without it two replicas may share a node, and one node
+event takes both down: prod 2026-12-10 12:02, both pgbouncer pods restarted together and
+sim-api got "connection refused" for 3 min. It applies when pods are scheduled: pods that
+already share a node stay there until the next rollout.
+*/}}
+{{- define "control.topologySpread" -}}
+{{- if .enabled }}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+{{- .labels | nindent 8 }}
 {{- end }}
 {{- end -}}
 
@@ -505,7 +532,7 @@ spec:
 {{- end -}}
 
 {{/*
-MARKETPLACE SEC-07 -- platform secrets from a pre-created Secret
+MARKETPLACE -- platform secrets from a pre-created Secret
 (global.control.existingSecret, see values.yaml). All three helpers are inert
 while existingSecret.name is empty (the default).
   control.existingSecretName  ctx                -> "" or the Secret name
@@ -520,7 +547,7 @@ while existingSecret.name is empty (the default).
 {{- define "control.existingSecretKey" -}}
 {{- $ctx := index . 0 -}}
 {{- $id := index . 1 -}}
-{{- $defaults := dict "apiSecret" "apiSecret" "superAdminApiKey" "superAdminApiKey" "authKey" "saSecretKey" "dbPassword" "dbpwd" "corezoidApiSecret" "corezoidApiSecret" -}}
+{{- $defaults := dict "apiSecret" "apiSecret" "superAdminApiKey" "superAdminApiKey" "authKey" "saSecretKey" "dbPassword" "dbpwd" "corezoidApiSecret" "corezoidApiSecret" "livekitApiKey" "livekitApiKey" "livekitApiSecret" "livekitApiSecret" -}}
 {{- $keys := (($ctx.Values.global.control.existingSecret | default dict).keys | default dict) -}}
 {{- index $keys $id | default (index $defaults $id) -}}
 {{- end -}}
@@ -532,4 +559,66 @@ while existingSecret.name is empty (the default).
     secretKeyRef:
       name: {{ include "control.existingSecretName" $ctx }}
       key: {{ include "control.existingSecretKey" (list $ctx (index . 2)) }}
+{{- end -}}
+
+{{/*
+Second shared key, accepted next to global.control.auth.key while the key is being replaced (CE-16536).
+It comes only from a pre-created Secret: global.control.auth.keyNextSecret {name, key}. An empty name (the
+default) renders nothing. Roll out images that know the field first, then set the name.
+*/}}
+{{- define "control.saKeyNextName" -}}
+{{- (($.Values.global.control.auth | default dict).keyNextSecret | default dict).name | default "" -}}
+{{- end -}}
+
+{{- define "control.saKeyNextEnv" -}}
+{{- if include "control.saKeyNextName" . }}
+- name: CONTROL_SA_SECRET_KEY_NEXT
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "control.saKeyNextName" . }}
+      key: {{ .Values.global.control.auth.keyNextSecret.key | default "saSecretKeyNext" }}
+{{- end }}
+{{- end -}}
+
+{{/*
+LiveKit API key and secret from global.control.existingSecret (keys livekitApiKey / livekitApiSecret)
+instead of literals in the server and sim-api ConfigMaps: set global.control.livekit.apiFromExistingSecret.
+*/}}
+{{- define "control.livekitFromSecret" -}}
+{{- if and .Values.global.control.livekit .Values.global.control.livekit.apiFromExistingSecret (include "control.existingSecretName" .) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "control.livekitSecretEnv" -}}
+{{- if include "control.livekitFromSecret" . }}
+{{ include "control.existingSecretEnv" (list . "LIVEKIT_API_KEY" "livekitApiKey") }}
+{{ include "control.existingSecretEnv" (list . "LIVEKIT_API_SECRET" "livekitApiSecret") }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Redis PubSub (CE-16413): the bus channels API, REALTIME, ASYNC_TASKS and ASYNC_TASKS_CANCEL live on
+host_PubSub / port_PubSub of the redis secret, which may name a Redis of its own.
+
+control.redisPubSubOnCluster is "true" while the bus stays on the Redis Cluster: cluster mode is on and
+global.redis.cluster.pubsub is not false (the default, as before). With pubsub: false the bus moves to the
+standalone Redis at host_PubSub / port_PubSub, so the cache can be a cluster and the bus a single node.
+*/}}
+{{- define "control.redisPubSubOnCluster" -}}
+{{- $cluster := (.Values.global.redis | default dict).cluster | default dict -}}
+{{- if and $cluster.enable (ne (toString (hasKey $cluster "pubsub" | ternary $cluster.pubsub true)) "false") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+control.redisPubSubPassword is the password of the bus Redis, or nothing when it has none.
+${REDIS_PUBSUB_PASSWORD} (secret key password_PubSub) when password_PubSub is set, or with an existing
+secret when global.redis.secret.usePasswordPubSub is true; otherwise ${REDIS_PASSWORD}, as before.
+*/}}
+{{- define "control.redisPubSubPassword" -}}
+{{- $secret := (.Values.global.redis | default dict).secret | default dict -}}
+{{- $data := $secret.data | default dict -}}
+{{- if or $data.password_PubSub $secret.usePasswordPubSub -}}
+${REDIS_PUBSUB_PASSWORD}
+{{- else if or $data.password (include "control.redisExistingSecret" .) -}}
+${REDIS_PASSWORD}
+{{- end -}}
 {{- end -}}

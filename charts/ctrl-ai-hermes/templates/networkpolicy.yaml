@@ -36,38 +36,6 @@ spec:
     {{- with $np.extraIngress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-          podSelector:
-            matchLabels: { k8s-app: kube-dns }
-      ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
-    {{- with $np.litellmNamespace }}
-    # the model and Jev: the company LiteLLM in this cluster
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: {{ . }} }
-      ports:
-        - { port: {{ $np.litellmPort | default 4000 }}, protocol: TCP }
-    {{- end }}
-    # the MCP's public API calls, under the run's token (forwarded from 127.0.0.1:9100)
-    - to:
-        - podSelector:
-            matchLabels: { tier: ctrl-sim-api }
-      ports:
-        - { port: {{ int64 $h.simApiPort }}, protocol: TCP }
-    # the internet over TLS: a LiteLLM on a public address (prod: litellm.corezoid.com), Corezoid, file URLs
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
-      ports:
-        - { port: 443, protocol: TCP }
-    {{- with $np.extraEgress }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
+  egress:{{ include "ctrl-ai-hermes.egress" (dict "np" $np "simApiPort" $h.simApiPort "internetPorts" (list 443) "internetComment" "the internet over TLS: a LiteLLM on a public address (prod: litellm.corezoid.com), Corezoid, file URLs") }}
 {{- end }}
 {{- end }}

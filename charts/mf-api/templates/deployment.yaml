@@ -47,6 +47,7 @@ spec:
           env:
             - name: MF_API_CONFIG
               value: "/opt/conf/config.json"
+            {{- include "control.saKeyNextEnv" . | nindent 12 }}
             - name: MF_API_SECRET
               valueFrom:
                 secretKeyRef:
